@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: cyang019/dnpsoup
+          path: dnpsoup-src
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tests
+      - run: pytest -q
+        env:
+          DNPSOUP_SRC: ${{ github.workspace }}/dnpsoup-src
+      - name: Schema files are up to date
+        run: |
+          dnpsoup schema schema
+          git diff --exit-code -- schema

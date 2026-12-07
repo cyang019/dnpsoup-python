@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dnpsoup"
+version = "0.1.0"
+description = "Typed models, JSON Schema and runner for DNPSOUP simulation inputs"
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Chen Yang" }]
+keywords = ["DNP", "NMR", "EPR", "simulation", "spin dynamics"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Physics",
+  "Topic :: Scientific/Engineering :: Chemistry",
+  "Typing :: Typed",
+]
+dependencies = [
+  "pydantic>=2.7,<3",
+  "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8",
+  "jsonschema>=4.21",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+dnpsoup = "dnpsoup.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/cyang019/dnpsoup-python"
+Simulator = "https://github.com/cyang019/dnpsoup"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dnpsoup"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/dnpsoup/__init__.py" = ["F401"]  # public re-exports
