@@ -80,7 +80,7 @@ def scan_kind(name: str | ScanType) -> ScanType:
 
 
 def _blank_spins_to_none(data: Any) -> Any:
-    # dnpsoup_gui writes "spin": "" for scans that need no spin (EmrLength).
+    # dnpsoup-gui before 2026-12 wrote "spin": "" for scans that need no spin (EmrLength).
     if isinstance(data, dict):
         data = {k: (None if k in ("spin", "spin1", "spin2") and v == "" else v)
                 for k, v in data.items()}

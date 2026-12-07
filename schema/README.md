@@ -2,7 +2,7 @@
 
 These files are the contract for DNPSOUP input JSON, shared by the C++ engine
 ([dnpsoup](https://github.com/cyang019/dnpsoup)), the GUI
-([dnpsoup_gui](https://github.com/cyang019/dnpsoup_gui)) and this SDK.
+([dnpsoup-gui](https://github.com/cyang019/dnpsoup-gui)) and this SDK.
 
 | File | Describes |
 | --- | --- |

@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: cyang019/dnpsoup
-          ref: fe2c2ca32eb7c7a5b6a8eff1e7115863d6141d8a  # DNPSOUP schema 2.1.1
+          ref: 3c102fd7037f9c03651bd5dd8452ac11d7fb2be8  # dnpsoup v0.2.2, schema 2.1.1
           path: dnpsoup-src
           submodules: recursive
       - name: Build the native simulator
@@ -30,8 +30,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
-      - run: ruff check src tests
-      - run: pytest -q
+      - run: ruff check src tests hatch_build.py scripts
+      - run: pytest -q  # includes running notebooks/ against the engine
         env:
           DNPSOUP_SRC: ${{ github.workspace }}/dnpsoup-src
           DNPSOUP_EXEC: ${{ github.workspace }}/dnpsoup-src/build/dnpsoup_cli/dnpsoup_exec
