@@ -160,8 +160,16 @@ def test_empty_scan_has_columns():
 
 
 def _fake_exec(tmp_path: Path, body: str) -> Path:
+    script = f"import sys, json\n{body}\n"
+    if os.name == "nt":
+        # Windows runs no #! scripts: a .cmd launcher hands the arguments to Python
+        (tmp_path / "fake_dnpsoup_exec.py").write_text(script)
+        exe = tmp_path / "fake_dnpsoup_exec.cmd"
+        exe.write_text(f'@"{sys.executable}" "%~dp0fake_dnpsoup_exec.py" %*\n'
+                       "@exit /b %errorlevel%\n")
+        return exe
     exe = tmp_path / "fake_dnpsoup_exec"
-    exe.write_text(f"#!{sys.executable}\nimport sys, json\n{body}\n")
+    exe.write_text(f"#!{sys.executable}\n{script}")
     exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
     return exe
 
@@ -201,14 +209,34 @@ def test_run_relative_paths_and_stale_result(tmp_path, monkeypatch):
     assert result_file.read_text() == previous
 
 
-def test_missing_executable(monkeypatch):
+def test_missing_executable(monkeypatch, tmp_path):
     monkeypatch.delenv("DNPSOUP_EXEC", raising=False)
     monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr("dnpsoup.runner.BUNDLED_EXEC", tmp_path / "none" / "dnpsoup_exec")
     with pytest.raises(dnpsoup.DnpsoupNotFound):
         dnpsoup.find_executable()
 
 
-REAL_EXEC = os.environ.get("DNPSOUP_EXEC") or str(DNPSOUP_SRC / "build/dnpsoup_cli/dnpsoup_exec")
+def test_bundled_executable_comes_after_the_environment(monkeypatch, tmp_path):
+    bundled = tmp_path / "_engine" / "dnpsoup_exec"
+    bundled.parent.mkdir()
+    bundled.write_text("#!/bin/sh\n")
+    bundled.chmod(0o644)  # as an installer that drops the executable bit leaves it
+    monkeypatch.setattr("dnpsoup.runner.BUNDLED_EXEC", bundled)
+    monkeypatch.delenv("DNPSOUP_EXEC", raising=False)
+    assert dnpsoup.find_executable() == bundled.resolve()
+    assert os.access(bundled, os.X_OK)
+
+    override = tmp_path / "custom_exec"
+    override.write_text("#!/bin/sh\n")
+    override.chmod(0o755)
+    monkeypatch.setenv("DNPSOUP_EXEC", str(override))
+    assert dnpsoup.find_executable() == override.resolve()
+
+
+# $DNPSOUP_EXEC, else the engine bundled in an installed platform wheel, else a local build.
+REAL_EXEC = str(os.environ.get("DNPSOUP_EXEC") or dnpsoup.runner.bundled_executable()
+                or DNPSOUP_SRC / "build/dnpsoup_cli/dnpsoup_exec")
 
 
 @pytest.mark.skipif(not os.access(REAL_EXEC, os.X_OK), reason="dnpsoup_exec not built")

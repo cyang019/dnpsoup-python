@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Engine bundle fetched for a platform wheel (scripts/fetch_engine.py)
+src/dnpsoup/_engine/
+src/dnpsoup/_engine_download/
+
+# Files a notebook run writes
+notebooks/*.json
+notebooks/runs/

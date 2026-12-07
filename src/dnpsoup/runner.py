@@ -15,7 +15,7 @@ from .input import DnpsoupInput
 from .results import Result, load_result
 
 EXEC_ENV = "DNPSOUP_EXEC"
-EXEC_NAME = "dnpsoup_exec"
+EXEC_NAME = "dnpsoup_exec.exe" if os.name == "nt" else "dnpsoup_exec"
 
 
 class DnpsoupNotFound(FileNotFoundError):
@@ -29,12 +29,29 @@ class DnpsoupRunError(RuntimeError):
         self.workdir = workdir
 
 
+# Platform wheels carry the engine release this SDK was tested with here.
+BUNDLED_EXEC = Path(__file__).parent / "_engine" / EXEC_NAME
+
+
+def bundled_executable() -> Path | None:
+    """The ``dnpsoup_exec`` shipped in this wheel, if it has one."""
+    if not BUNDLED_EXEC.is_file():
+        return None
+    if not os.access(BUNDLED_EXEC, os.X_OK):
+        # Some installers drop the executable bit; the file is ours to fix.
+        BUNDLED_EXEC.chmod(BUNDLED_EXEC.stat().st_mode | 0o111)
+    return BUNDLED_EXEC
+
+
 def find_executable(executable: str | os.PathLike[str] | None = None) -> Path:
-    """Explicit path, else ``$DNPSOUP_EXEC``, else ``dnpsoup_exec`` on PATH."""
-    candidate = executable or os.environ.get(EXEC_ENV) or shutil.which(EXEC_NAME)
+    """The engine to run: ``executable``, else ``$DNPSOUP_EXEC``, else the one bundled
+    with this package, else ``dnpsoup_exec`` on PATH."""
+    candidate = (executable or os.environ.get(EXEC_ENV) or bundled_executable()
+                 or shutil.which(EXEC_NAME))
     if not candidate:
         raise DnpsoupNotFound(
             f"cannot find {EXEC_NAME}: pass executable=..., set ${EXEC_ENV}, or put it on PATH"
+            " (wheels for macOS, Linux x86_64 and Windows x86_64 include it)"
         )
     path = Path(candidate).expanduser()
     if not (path.is_file() and os.access(path, os.X_OK)):
@@ -95,7 +112,8 @@ def _run_in_folder(
         try:
             proc = subprocess.run(
                 [str(exe), str(input_path), str(result_path)],
-                cwd=folder, env=env, capture_output=True, text=True, timeout=timeout,
+                cwd=folder, env=env, capture_output=True, timeout=timeout,
+                encoding="utf-8", errors="replace",
             )
         except subprocess.TimeoutExpired as err:
             log = ((err.stdout or b"") + (err.stderr or b"")).decode(errors="replace")

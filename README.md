@@ -7,22 +7,38 @@ polarization simulator. It provides:
   settings. Mistakes are caught before a simulation runs: a hyperfine coupling to a
   spin that doesn't exist, a section nobody defined, a scan of a missing channel, a
   misspelled key.
-- **The JSON Schema** in [`schema/`](schema/), shared with the C++ engine and the GUI,
+- **The JSON Schema** in [`schema/`](https://github.com/cyang019/dnpsoup-python/tree/main/schema), shared with the C++ engine and the GUI,
   plus the list of rules JSON Schema can't express.
 - **A runner** for `dnpsoup_exec` and a reader for its `.result` files.
 
 ## Install
 
 ```bash
-pip install -e ".[dev]"
+pip install dnpsoup
 ```
 
-To run simulations, point the SDK at the engine. Set `DNPSOUP_EXEC` or put
-`dnpsoup_exec` on `PATH`:
+The wheels for macOS 12+ (Apple silicon and Intel), Linux x86_64 (glibc 2.28+, e.g.
+Ubuntu 20.04, RHEL 8) and 64-bit Windows 10+ include the DNPSOUP engine, so simulations
+run right away. On other platforms the SDK installs without it: build [dnpsoup](https://github.com/cyang019/dnpsoup)
+and set `DNPSOUP_EXEC`, or put `dnpsoup_exec` on `PATH`. `DNPSOUP_EXEC` also overrides
+the bundled engine:
 
 ```bash
 export DNPSOUP_EXEC=/path/to/dnpsoup/build/dnpsoup_cli/dnpsoup_exec
 ```
+
+For development: `pip install -e ".[dev]"`.
+
+## Notebooks
+
+[`notebooks/`](https://github.com/cyang019/dnpsoup-python/tree/main/notebooks) has worked examples, stored with their output:
+
+- [01_quick_start](https://github.com/cyang019/dnpsoup-python/blob/main/notebooks/01_quick_start.ipynb): build an electron–proton system,
+  simulate a solid-effect field profile and plot it.
+- [02_reproduce_bdpa_overhauser](https://github.com/cyang019/dnpsoup-python/blob/main/notebooks/02_reproduce_bdpa_overhauser.ipynb): load a
+  published dnpsoup example, rerun it and compare with its published result.
+
+To run them: `pip install "dnpsoup[notebooks]" jupyterlab`, then open them in Jupyter.
 
 ## Quick start
 
@@ -95,3 +111,15 @@ and commit the regenerated files.
 ## License
 
 BSD-3-Clause
+
+## Releasing
+
+1. Set `version` in `pyproject.toml` and `__version__` in `src/dnpsoup/__init__.py`.
+2. To bundle a newer engine, update `[tool.dnpsoup.engine]` in `pyproject.toml`: the dnpsoup
+   release version, and the checksums from `python scripts/fetch_engine.py --sums`.
+3. Merge to `main`, then tag: `git tag v<version> && git push origin v<version>`.
+
+The `release` workflow builds the sdist, a pure-Python wheel and a wheel per platform with
+the engine, tests each wheel on its platform and publishes them to PyPI with Trusted
+Publishing (environment `pypi`). Running the workflow by hand publishes to TestPyPI
+(environment `testpypi`) instead.

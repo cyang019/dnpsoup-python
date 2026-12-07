@@ -1,0 +1,118 @@
+# Builds the sdist, a pure-Python wheel and one wheel per platform that bundles the
+# pinned dnpsoup engine ([tool.dnpsoup.engine] in pyproject.toml), tests each platform
+# wheel on its own OS, and publishes to PyPI with Trusted Publishing.
+#
+#   git tag v0.3.0 && git push origin v0.3.0   -> PyPI (tag must equal project.version)
+#   Actions > release > Run workflow           -> TestPyPI dry run
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml", "hatch_build.py", "scripts/fetch_engine.py", "pyproject.toml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Windows runners default to PowerShell, which does not expand dist/*.whl
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build twine
+      - name: The tag matches the project version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match project.version $version"; exit 1
+          fi
+      - name: sdist and pure-Python wheel
+        run: python -m build
+      - name: Platform wheels with the engine
+        run: |
+          for platform in macos-arm64 macos-x86_64 linux-x86_64 windows-x86_64; do
+            python scripts/fetch_engine.py "$platform"
+            DNPSOUP_WHEEL_PLATFORM="$platform" python -m build --wheel
+            rm -rf src/dnpsoup/_engine
+          done
+          ls -l dist
+          twine check --strict dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # Install each wheel where no engine is built and run the test suite on it.
+  test:
+    name: test ${{ matrix.wheel }} on ${{ matrix.runner }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, wheel: macosx_12_0_arm64, python: "3.13"}
+          - {runner: macos-15-intel, wheel: macosx_12_0_x86_64, python: "3.10"}
+          - {runner: ubuntu-latest, wheel: manylinux_2_28_x86_64, python: "3.12"}
+          - {runner: windows-latest, wheel: win_amd64, python: "3.12"}
+          - {runner: ubuntu-latest, wheel: any, python: "3.10"}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # the tests compare against the committed schema and list the notebooks
+          sparse-checkout: |
+            tests
+            schema
+            notebooks
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: pip install dist/*-${{ matrix.wheel }}.whl pytest jsonschema
+      - name: The bundled engine runs
+        if: matrix.wheel != 'any'
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -c "import dnpsoup; exe = dnpsoup.find_executable(); print(exe); assert exe == dnpsoup.runner.BUNDLED_EXEC.resolve()"
+          "$(python -c 'import dnpsoup; print(dnpsoup.find_executable())')" --version
+      - name: The pure wheel has no engine
+        if: matrix.wheel == 'any'
+        run: python -c "import dnpsoup; assert dnpsoup.runner.bundled_executable() is None"
+      - run: pytest -q -p no:cacheprovider tests
+
+  publish:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_type == 'tag' && 'pypi' || 'testpypi' }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Publish to PyPI
+        if: github.ref_type == 'tag'
+        uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Publish to TestPyPI
+        if: github.ref_type != 'tag'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true

@@ -24,10 +24,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+notebooks = [
+  "matplotlib>=3.7",
+  "ipykernel>=6",
+]
 dev = [
   "pytest>=8",
   "jsonschema>=4.21",
   "ruff>=0.6",
+  "dnpsoup[notebooks]",
+  "nbclient>=0.10",
+  "nbformat>=5.9",
 ]
 
 [project.scripts]
@@ -39,6 +46,24 @@ Simulator = "https://github.com/cyang019/dnpsoup"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/dnpsoup"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+# hatch_build.py: platform wheels include the engine bundle.
+
+[tool.hatch.build.targets.sdist]
+exclude = ["src/dnpsoup/_engine", "src/dnpsoup/_engine_download"]
+
+# The dnpsoup release whose engine the platform wheels bundle
+# (https://github.com/cyang019/dnpsoup/releases). After a new engine release, update
+# the version and paste its checksums from `python scripts/fetch_engine.py --sums`.
+[tool.dnpsoup.engine]
+version = "0.2.2"
+
+[tool.dnpsoup.engine.sha256]
+macos-arm64 = "ee61dd47d3a6c1ffcbac01081a07f9a13b2217936c6fa5d2d7a09aa2138d3fd5"
+macos-x86_64 = "e653f0f1ddf5a25dd9c4da3a59975c31cb5f1eace2a490d61d5957fb1ce3bf98"
+linux-x86_64 = "39556aa3fefbba21d46680dd7b68777f20f6b4ac88987c755e89c35457c32500"
+windows-x86_64 = "b51cae06fec432b968bf4f3064dd29e42b0de02e72eb2599233989145511f3ce"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
