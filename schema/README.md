@@ -31,6 +31,7 @@ SDK does, and `dnpsoup normalize old.json -o new.json` rewrites a file to the ca
 | Hardware | `"Magnet": {"b0"}`, `"Gyrotron": {"em_frequency"}` | top-level `b0`, `em_frequency` |
 | FieldProfile sweep | in `task details` | at the top level (schema v1) |
 | Interaction | `{"name", "entries"}` | an extra top-level `id` (written by the GUI, never read) |
+| Spin ID key | decimal digits with no leading zeros | leading zeros on a unique numeric ID |
 | Scan spin | omitted when the scan needs none | `"spin": ""` |
 | Channel offset | number (default 0) | `null` |
 | `averaging_scheme` | `"simple"` or omitted | `Simple`, `SIMPLE` |
@@ -56,15 +57,26 @@ at the top level: `acq`, `Magnet`, `Gyrotron`, `Probe`, `euler`, `euler_scheme` 
 Powder averaging is part of the task name (`PowderIntensity`, ...), not of
 `task details`.
 
-## Rules JSON Schema cannot express
+Use `pulseseq: {}` or `pulseseq: {"sequence": []}` for a simulation without pulses.
+The SDK writes an empty `sequence` when normalizing either form.
 
-Every implementation should apply these after schema validation. Each has a test in
-`tests/test_rules.py`.
+Field-profile ranges accept equal bounds for a single point. A zero step
+targets 100 points for distinct bounds. Scans use an exclusive upper bound and
+a zero step selects a step of one. Use `FieldProfileSettings.sweep_values()` or
+`Scan1dDetails.sweep_values()` and `Scan2dDetails.sweep_values()` to preview the
+points for each axis.
+
+## Validation rules
+
+The SDK enforces these rules, with cases in `tests/test_rules.py`. Consumers
+should also check any rules that depend on numeric relationships or references
+across the document after schema validation.
 
 **Spin system**
 
 - S1. Every spin id referenced by an interaction, `spin-groups` or
-  `custom-relaxation` term exists in `spins` (keys are decimal integers).
+  `custom-relaxation` term exists in `spins`. The engine accepts IDs from 0 to
+  2147483647. Legacy keys that resolve to the same numeric ID are rejected.
 - S2. A two-spin interaction couples two different spins.
 - S3. `irradiation` lists each spin type at most once.
 
@@ -82,9 +94,12 @@ Every implementation should apply these after schema validation. Each has a test
   Field sweeps need `Gyrotron`; frequency sweeps need `Magnet`.
 - T2. Powder tasks (everything except `EigenValues`, `Intensity`, `BuildUp`) need
   `euler_scheme` or a non-empty `eulers`, and not both.
-- T3. Ranges have `end >= begin` and `step >= 0` (`step: 0` means 100 points).
-  `EmrLength` ranges are non-negative integers.
+- T3. Ranges have `end >= begin` and `step >= 0`. The effective step must
+  advance for distinct bounds. `EmrLength` ranges contain unsigned integers.
 - T4. `GammaB1` and `EmrPhase` scans need a spin channel.
+
+The JSON Schema also enforces the field profile sweep and hardware requirements
+in T1, the orientation source in T2, and the dependency of `gamma_cnt` on `sphere`.
 
 **Across the document**
 

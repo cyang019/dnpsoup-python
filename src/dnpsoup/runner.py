@@ -39,7 +39,7 @@ def find_executable(executable: str | os.PathLike[str] | None = None) -> Path:
     path = Path(candidate).expanduser()
     if not (path.is_file() and os.access(path, os.X_OK)):
         raise DnpsoupNotFound(f"{path} is not an executable file")
-    return path
+    return path.resolve()
 
 
 @dataclass
@@ -58,31 +58,62 @@ def run(
     timeout: float | None = None,
     threads_per_run: int | None = 1,
 ) -> Run:
-    """Validate ``sim``, write it to ``workdir`` (a new temp folder by default), run the
-    engine and parse its result. Raises :class:`DnpsoupRunError` on failure."""
+    """Run a validated input in ``workdir`` (a new temp folder by default).
+
+    Publish ``simulation.result`` after a successful run. Each folder supports one
+    active run, and ``timeout`` raises :class:`subprocess.TimeoutExpired`.
+    """
     exe = find_executable(executable)
-    sim = sim.validated()
-    folder = Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="dnpsoup-"))
+    folder = (Path(workdir).expanduser().resolve() if workdir is not None
+              else Path(tempfile.mkdtemp(prefix="dnpsoup-")))
     folder.mkdir(parents=True, exist_ok=True)
-    input_path = folder / "input.json"
-    result_path = folder / "simulation.result"
-    sim.save(input_path)
 
     env = dict(os.environ)
     if threads_per_run is not None:
         # BLAS threading on top of the engine's own `ncores` oversubscribes the CPU.
         env.setdefault("OMP_NUM_THREADS", str(threads_per_run))
-    proc = subprocess.run(
-        [str(exe), str(input_path), str(result_path)],
-        cwd=folder, env=env, capture_output=True, text=True, timeout=timeout,
-    )
-    log = proc.stdout + proc.stderr
-    (folder / "dnpsoup.log").write_text(log, encoding="utf-8")
-    if proc.returncode != 0:
-        raise DnpsoupRunError(f"{exe.name} exited with code {proc.returncode}", log, folder)
-    if not result_path.is_file() or result_path.stat().st_size == 0:
-        raise DnpsoupRunError(f"{exe.name} wrote no result", log, folder)
-    return Run(input=sim, result=load_result(result_path), log=log, workdir=folder)
+
+    lock = folder / ".dnpsoup-running"
+    try:
+        lock.mkdir()
+    except FileExistsError as err:
+        raise DnpsoupRunError("run folder is already in use", "", folder) from err
+    try:
+        return _run_in_folder(sim.validated(), exe, folder, env, timeout)
+    finally:
+        lock.rmdir()
+
+
+def _run_in_folder(
+    sim: DnpsoupInput, exe: Path, folder: Path, env: dict[str, str], timeout: float | None,
+) -> Run:
+    input_path = folder / "input.json"
+    log_path = folder / "dnpsoup.log"
+    sim.save(input_path)
+    with tempfile.TemporaryDirectory(prefix=".result-", dir=folder) as output:
+        result_path = Path(output) / "simulation.result"
+        try:
+            proc = subprocess.run(
+                [str(exe), str(input_path), str(result_path)],
+                cwd=folder, env=env, capture_output=True, text=True, timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as err:
+            log = ((err.stdout or b"") + (err.stderr or b"")).decode(errors="replace")
+            log_path.write_text(log, encoding="utf-8")
+            raise
+        log = proc.stdout + proc.stderr
+        log_path.write_text(log, encoding="utf-8")
+        if proc.returncode != 0:
+            raise DnpsoupRunError(f"{exe.name} exited with code {proc.returncode}", log, folder)
+        if not result_path.is_file() or result_path.stat().st_size == 0:
+            raise DnpsoupRunError(f"{exe.name} wrote no result", log, folder)
+        try:
+            result = load_result(result_path)
+        except ValueError as err:
+            message = f"{exe.name} wrote an invalid result: {err}"
+            raise DnpsoupRunError(message, log, folder) from err
+        result_path.replace(folder / "simulation.result")
+    return Run(input=sim, result=result, log=log, workdir=folder)
 
 
 def run_many(

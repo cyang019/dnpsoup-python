@@ -163,6 +163,11 @@
     },
     "EulerScheme": {
       "additionalProperties": false,
+      "dependentRequired": {
+        "gamma_cnt": [
+          "sphere"
+        ]
+      },
       "description": "ZCW powder averaging.",
       "properties": {
         "zcw": {
@@ -197,6 +202,28 @@
     "FieldProfileDetails": {
       "additionalProperties": false,
       "description": "The sweep of a field profile: the field (``fields``/``field range``) or the\nmicrowave frequency (``emrs``/``emr range``). Exactly one is allowed.",
+      "oneOf": [
+        {
+          "required": [
+            "fields"
+          ]
+        },
+        {
+          "required": [
+            "field range"
+          ]
+        },
+        {
+          "required": [
+            "emrs"
+          ]
+        },
+        {
+          "required": [
+            "emr range"
+          ]
+        }
+      ],
       "properties": {
         "fields": {
           "description": "Fields in T",
@@ -229,6 +256,56 @@
     "FieldProfileSettings": {
       "additionalProperties": false,
       "description": "Field profile. The sweep is in ``task details`` (:class:`FieldProfileDetails`);\na field sweep needs ``Gyrotron``, a frequency sweep needs ``Magnet``.\n\nSchema v1 put the sweep at the top level. That form, and the keyword arguments\n``fields=``, ``field_range=``, ``emrs=``, ``emr_range=``, are moved into task details.",
+      "else": {
+        "required": [
+          "Magnet"
+        ]
+      },
+      "if": {
+        "properties": {
+          "task details": {
+            "anyOf": [
+              {
+                "required": [
+                  "fields"
+                ]
+              },
+              {
+                "required": [
+                  "field range"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "not": {
+            "required": [
+              "eulers"
+            ]
+          },
+          "required": [
+            "euler_scheme"
+          ]
+        },
+        {
+          "not": {
+            "required": [
+              "euler_scheme"
+            ]
+          },
+          "properties": {
+            "eulers": {
+              "minItems": 1
+            }
+          },
+          "required": [
+            "eulers"
+          ]
+        }
+      ],
       "properties": {
         "acq": {
           "$ref": "#/$defs/SpinType",
@@ -284,6 +361,11 @@
         "task",
         "task details"
       ],
+      "then": {
+        "required": [
+          "Gyrotron"
+        ]
+      },
       "title": "FieldProfileSettings",
       "type": "object"
     },
@@ -379,6 +461,33 @@
     },
     "PowderBuildUpEnhancementSettings": {
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "not": {
+            "required": [
+              "eulers"
+            ]
+          },
+          "required": [
+            "euler_scheme"
+          ]
+        },
+        {
+          "not": {
+            "required": [
+              "euler_scheme"
+            ]
+          },
+          "properties": {
+            "eulers": {
+              "minItems": 1
+            }
+          },
+          "required": [
+            "eulers"
+          ]
+        }
+      ],
       "properties": {
         "acq": {
           "$ref": "#/$defs/SpinType",
@@ -440,6 +549,33 @@
     },
     "PowderBuildUpSettings": {
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "not": {
+            "required": [
+              "eulers"
+            ]
+          },
+          "required": [
+            "euler_scheme"
+          ]
+        },
+        {
+          "not": {
+            "required": [
+              "euler_scheme"
+            ]
+          },
+          "properties": {
+            "eulers": {
+              "minItems": 1
+            }
+          },
+          "required": [
+            "eulers"
+          ]
+        }
+      ],
       "properties": {
         "acq": {
           "$ref": "#/$defs/SpinType",
@@ -501,6 +637,33 @@
     },
     "PowderIntensitySettings": {
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "not": {
+            "required": [
+              "eulers"
+            ]
+          },
+          "required": [
+            "euler_scheme"
+          ]
+        },
+        {
+          "not": {
+            "required": [
+              "euler_scheme"
+            ]
+          },
+          "properties": {
+            "eulers": {
+              "minItems": 1
+            }
+          },
+          "required": [
+            "eulers"
+          ]
+        }
+      ],
       "properties": {
         "acq": {
           "$ref": "#/$defs/SpinType",
@@ -575,7 +738,7 @@
           "type": "number"
         },
         "mas_increment": {
-          "description": "Time step (s) used while spinning; engine picks one if unset",
+          "description": "Probe time step in seconds; engine picks one if unset",
           "title": "Mas Increment",
           "type": "number"
         },
@@ -590,20 +753,42 @@
     },
     "Range": {
       "additionalProperties": false,
-      "description": "Inclusive ``begin..end`` sweep. In C++ a ``step`` of 0 means 100 evenly spaced points.",
+      "description": "Field-profile or scan range. The task determines how it is sampled.",
       "properties": {
         "begin": {
-          "title": "Begin",
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Begin"
         },
         "end": {
-          "title": "End",
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "End"
         },
         "step": {
-          "minimum": 0,
-          "title": "Step",
-          "type": "number"
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "minimum": 0,
+              "type": "number"
+            }
+          ],
+          "title": "Step"
         }
       },
       "required": [
@@ -642,6 +827,33 @@
     },
     "Scan1dSettings": {
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "not": {
+            "required": [
+              "eulers"
+            ]
+          },
+          "required": [
+            "euler_scheme"
+          ]
+        },
+        {
+          "not": {
+            "required": [
+              "euler_scheme"
+            ]
+          },
+          "properties": {
+            "eulers": {
+              "minItems": 1
+            }
+          },
+          "required": [
+            "eulers"
+          ]
+        }
+      ],
       "properties": {
         "acq": {
           "$ref": "#/$defs/SpinType",
@@ -745,6 +957,33 @@
     },
     "Scan2dSettings": {
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "not": {
+            "required": [
+              "eulers"
+            ]
+          },
+          "required": [
+            "euler_scheme"
+          ]
+        },
+        {
+          "not": {
+            "required": [
+              "euler_scheme"
+            ]
+          },
+          "properties": {
+            "eulers": {
+              "minItems": 1
+            }
+          },
+          "required": [
+            "eulers"
+          ]
+        }
+      ],
       "properties": {
         "acq": {
           "$ref": "#/$defs/SpinType",

@@ -6,7 +6,7 @@ import json
 from os import PathLike
 from typing import Annotated, Any, Literal
 
-from pydantic import BeforeValidator, Field, model_validator
+from pydantic import BeforeValidator, ConfigDict, Field, TypeAdapter, model_validator
 
 from ._base import Model, SpinType, SpinTypeField, normalize_spin_type
 
@@ -31,10 +31,15 @@ class Channel(Model):
 
 
 def _normalize_channel_keys(data: Any) -> Any:
-    if isinstance(data, dict):
-        return {normalize_spin_type(k).value if isinstance(k, str) else k: v
-                for k, v in data.items()}
-    return data
+    if not isinstance(data, dict):
+        return data
+    normalized = {}
+    for key, value in data.items():
+        spin = normalize_spin_type(key) if isinstance(key, str) else key
+        if spin in normalized:
+            raise ValueError(f"duplicate pulse channel for spin type {spin.value!r}")
+        normalized[spin] = value
+    return normalized
 
 
 Component = Annotated[
@@ -42,6 +47,7 @@ Component = Annotated[
     BeforeValidator(_normalize_channel_keys),
     Field(min_length=1),
 ]
+_COMPONENT_ADAPTER = TypeAdapter(Component)
 
 
 class _SectionBase(Model):
@@ -108,15 +114,26 @@ Section = Annotated[
 
 
 class PulseSequence(Model):
+    model_config = ConfigDict(json_schema_extra={
+        "anyOf": [{"required": ["sequence"]}, {"maxProperties": 0}],
+    })
+
     name: str | None = Field(default=None, description="Display name; ignored by the engine")
     increment: Annotated[float, Field(gt=0)] = Field(
         default=1e-9, description="Time step of one size unit, in seconds"
     )
     components: dict[str, Component] = Field(default_factory=dict)
     sections: dict[str, Section] = Field(default_factory=dict)
-    sequence: Annotated[list[str], Field(min_length=1)] = Field(
-        description="Top-level section names, run in order"
+    sequence: list[str] = Field(
+        default_factory=list, description="Top-level section names, run in order"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sequence_for_nonempty_input(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data and "sequence" not in data:
+            raise ValueError("sequence is required when defining pulse sequence fields")
+        return data
 
     @model_validator(mode="after")
     def _references(self) -> PulseSequence:
@@ -200,10 +217,7 @@ class PulseSequence(Model):
 
     def add_component(self, name: str, **channels: Channel | dict[str, float]) -> PulseSequence:
         """``seq.add_component("mw", e=Channel(frequency=1e6, phase=0))``"""
-        comp = {
-            normalize_spin_type(t): ch if isinstance(ch, Channel) else Channel(**ch)
-            for t, ch in channels.items()
-        }
+        comp = _COMPONENT_ADAPTER.validate_python(channels)
         self.components = {**self.components, name: comp}
         return self
 

@@ -27,7 +27,7 @@ class Probe(Model):
         default=0.0, description="Magic-angle spinning rate in Hz (0 = static)")
     temperature: Annotated[float, Field(gt=0)] = Field(default=100.0, description="Kelvin")
     mas_increment: float | None = Field(
-        default=None, description="Time step (s) used while spinning; engine picks one if unset")
+        default=None, description="Probe time step in seconds; engine picks one if unset")
     magic_angle: float | None = Field(
         default=None, description="Rotor angle beta in radians (default: the magic angle)")
 
@@ -35,11 +35,19 @@ class Probe(Model):
 class EulerScheme(Model):
     """ZCW powder averaging."""
 
+    model_config = ConfigDict(json_schema_extra={"dependentRequired": {"gamma_cnt": ["sphere"]}})
+
     zcw: Annotated[int, Field(ge=0, description="ZCW set index (larger = more orientations)")]
     sphere: Literal[0, 1, 2] | None = Field(
         default=None, description="0 full sphere, 1 hemisphere, 2 octant")
     gamma_cnt: PositiveInt | None = Field(
         default=None, description="Gamma angles per (alpha, beta); needs `sphere`")
+
+    @model_validator(mode="after")
+    def _gamma_needs_sphere(self) -> EulerScheme:
+        if self.gamma_cnt is not None and self.sphere is None:
+            raise ValueError("euler_scheme.gamma_cnt requires sphere")
+        return self
 
 
 class ScanType(str, Enum):
@@ -78,8 +86,11 @@ def _check_scan_axis(type_: ScanType, spin: Any, rng: Range, label: str) -> None
     if type_ is ScanType.EmrLength:
         for k in ("begin", "end", "step"):
             v = getattr(rng, k)
-            if v < 0 or v != int(v):
-                raise ValueError(f"{label}: EmrLength range {k} must be a non-negative integer")
+            if v < 0 or v >= 2**64 or v != int(v):
+                raise ValueError(f"{label}: EmrLength range {k} must be a non-negative integer "
+                                 "within uint64 limits")
+    else:
+        rng.validate_scan_step()
 
 
 class Scan1dDetails(Model):
@@ -99,6 +110,9 @@ class Scan1dDetails(Model):
     def _axis(self) -> Scan1dDetails:
         _check_scan_axis(self.type, self.spin, self.range, "task details")
         return self
+
+    def sweep_values(self) -> list[float] | list[int]:
+        return self.range.scan_values(integer=self.type == ScanType.EmrLength)
 
 
 class Scan2dDetails(Model):
@@ -121,6 +135,12 @@ class Scan2dDetails(Model):
         _check_scan_axis(self.type1, self.spin1, self.range1, "task details axis 1")
         _check_scan_axis(self.type2, self.spin2, self.range2, "task details axis 2")
         return self
+
+    def sweep_values(self) -> tuple[list[float] | list[int], list[float] | list[int]]:
+        return (
+            self.range1.scan_values(integer=self.type1 == ScanType.EmrLength),
+            self.range2.scan_values(integer=self.type2 == ScanType.EmrLength),
+        )
 
 
 class BuildUpDetails(Model):
@@ -177,7 +197,18 @@ class _SingleOrientation(_SettingsBase):
     gyrotron: Gyrotron = Field(alias="Gyrotron")
 
 
+_POWDER_ORIENTATIONS = {
+    "oneOf": [
+        {"required": ["euler_scheme"], "not": {"required": ["eulers"]}},
+        {"required": ["eulers"], "not": {"required": ["euler_scheme"]},
+         "properties": {"eulers": {"minItems": 1}}},
+    ]
+}
+
+
 class _Powder(_SettingsBase):
+    model_config = ConfigDict(json_schema_extra=_POWDER_ORIENTATIONS)
+
     @model_validator(mode="after")
     def _needs_orientations(self) -> _Powder:
         if self.euler_scheme is None and not self.eulers:
@@ -221,9 +252,17 @@ class PowderBuildUpEnhancementSettings(_Powder):
     task_details: BuildUpDetails = Field(default_factory=BuildUpDetails, alias="task details")
 
 
+_FIELD_SWEEPS = ("fields", "field range")
+_EMR_SWEEPS = ("emrs", "emr range")
+
+
 class FieldProfileDetails(Model):
     """The sweep of a field profile: the field (``fields``/``field range``) or the
     microwave frequency (``emrs``/``emr range``). Exactly one is allowed."""
+
+    model_config = ConfigDict(json_schema_extra={
+        "oneOf": [{"required": [name]} for name in (*_FIELD_SWEEPS, *_EMR_SWEEPS)]
+    })
 
     fields: Annotated[list[float], Field(min_length=1, description="Fields in T")] | None = None
     field_range: Range | None = Field(default=None, alias="field range")
@@ -237,6 +276,9 @@ class FieldProfileDetails(Model):
                 "FieldProfile task details need exactly one of 'fields', 'field range',"
                 f" 'emrs', 'emr range' (got {self.sweep_kinds() or 'none'})"
             )
+        rng = self.field_range or self.emr_range
+        if rng is not None:
+            rng.validate_field_step()
         return self
 
     def sweep_kinds(self) -> list[str]:
@@ -270,6 +312,15 @@ class FieldProfileSettings(_Powder):
     Schema v1 put the sweep at the top level. That form, and the keyword arguments
     ``fields=``, ``field_range=``, ``emrs=``, ``emr_range=``, are moved into task details.
     """
+
+    model_config = ConfigDict(json_schema_extra={
+        **_POWDER_ORIENTATIONS,
+        "if": {"properties": {"task details": {
+            "anyOf": [{"required": [name]} for name in _FIELD_SWEEPS],
+        }}},
+        "then": {"required": ["Gyrotron"]},
+        "else": {"required": ["Magnet"]},
+    })
 
     task: Literal["FieldProfile"]
     task_details: FieldProfileDetails = Field(alias="task details")

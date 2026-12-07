@@ -3,9 +3,10 @@ and breaks exactly one thing."""
 
 import copy
 
+import jsonschema
 import pytest
 
-from dnpsoup import DnpsoupInput
+from dnpsoup import DnpsoupInput, PulseSequence, json_schema
 
 
 def _check(data, match):
@@ -173,19 +174,31 @@ def test_probe_required(base):
 
 
 def test_field_profile_exactly_one_sweep(base):
+    base = DnpsoupInput.model_validate(base).to_dict()
+    schema = jsonschema.Draft202012Validator(json_schema())
     s = base["settings"]
     s.pop("task details")
     s["task"] = "FieldProfile"
     _check(base, "task details")
+    assert not schema.is_valid(base)
     s["task details"] = {}
     _check(base, "exactly one")
+    assert not schema.is_valid(base)
     s["task details"] = {"field range": {"begin": 9.3, "end": 9.4, "step": 0.01},
                          "emrs": [263e9]}
     _check(base, "exactly one")
+    assert not schema.is_valid(base)
     del s["task details"]["emrs"]
     DnpsoupInput.model_validate(base)
+    assert schema.is_valid(base)
     del s["Gyrotron"]
     _check(base, "needs Gyrotron")
+    assert not schema.is_valid(base)
+    s["task details"] = {"emrs": [263e9]}
+    assert schema.is_valid(base)
+    del s["Magnet"]
+    _check(base, "needs Magnet")
+    assert not schema.is_valid(base)
 
 
 def test_field_profile_v1_sweep_moves_into_task_details(base):
@@ -203,6 +216,72 @@ def test_field_profile_v1_sweep_moves_into_task_details(base):
 def test_range_order(base):
     base["settings"]["task details"]["range"] = {"begin": 5, "end": 1, "step": 1}
     _check(base, "before begin")
+
+
+@pytest.mark.parametrize("task", ["FieldProfile", "scan1d"])
+def test_range_that_cannot_advance_is_rejected(base, task):
+    settings = base["settings"]
+    settings["task"] = task
+    stalled = {"begin": 263e9, "end": 263e9 + 1, "step": 1e-6}
+    if task == "FieldProfile":
+        settings["task details"] = {"emr range": stalled}
+    else:
+        settings["task details"]["range"] = stalled
+    _check(base, "step is too small to advance")
+
+
+def test_gamma_count_requires_sphere(base):
+    base = DnpsoupInput.model_validate(base).to_dict()
+    schema = jsonschema.Draft202012Validator(json_schema())
+    base["settings"]["euler_scheme"] = {"zcw": 2, "gamma_cnt": 3}
+    _check(base, "gamma_cnt requires sphere")
+    assert not schema.is_valid(base)
+    base["settings"]["euler_scheme"]["sphere"] = 0
+    assert schema.is_valid(base)
+    DnpsoupInput.model_validate(base)
+
+
+def test_spin_ids_normalize_without_collisions(base):
+    base = DnpsoupInput.model_validate(base).to_dict()
+    schema = jsonschema.Draft202012Validator(json_schema())
+    spins = base["spinsys"]["spins"]
+    sid = next(iter(spins))
+    duplicate = "0" + sid
+    spins[duplicate] = spins[sid]
+    _check(base, "duplicate numeric spin ID")
+    assert not schema.is_valid(base)
+    del spins[sid]
+    assert sid in DnpsoupInput.model_validate(base).to_dict()["spinsys"]["spins"]
+    spins["2147483648"] = spins[duplicate]
+    _check(base, "exceeds the engine maximum")
+
+
+def test_reject_duplicate_channels_before_normalization(base):
+    component = next(iter(base["pulseseq"]["components"].values()))
+    component["E"] = component["e"]
+    _check(base, "duplicate pulse channel")
+    with pytest.raises(ValueError, match="duplicate pulse channel"):
+        PulseSequence.new().add_component("mw", **component)
+
+
+def test_nonfinite_value_is_rejected_on_load_and_after_mutation(base):
+    sim = DnpsoupInput.model_validate(base)
+    spin = next(iter(sim.spinsys.spins.values()))
+    spin.t1 = float("inf")
+    with pytest.raises(ValueError, match="finite"):
+        sim.to_json()
+    next(iter(base["spinsys"]["spins"].values()))["t1"] = float("inf")
+    _check(base, "finite")
+
+
+@pytest.mark.parametrize("raw", [{}, {"sequence": []}])
+def test_empty_pulse_schema_and_sdk(raw):
+    schema = jsonschema.Draft202012Validator(json_schema("pulseseq"))
+    assert schema.is_valid(raw)
+    seq = PulseSequence.from_dict(raw)
+    assert seq.duration() == 0
+    assert seq.to_dict()["sequence"] == []
+    assert schema.is_valid(seq.to_dict())
 
 
 def test_scan_gamma_b1_needs_spin(base):

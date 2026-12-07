@@ -129,6 +129,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
+          "maximum": 2147483647,
           "minimum": 0,
           "title": "Id",
           "type": "integer"
@@ -157,11 +158,13 @@
       "additionalProperties": false,
       "properties": {
         "id1": {
+          "maximum": 2147483647,
           "minimum": 0,
           "title": "Id1",
           "type": "integer"
         },
         "id2": {
+          "maximum": 2147483647,
           "minimum": 0,
           "title": "Id2",
           "type": "integer"
@@ -278,6 +281,7 @@
       "description": "Principal values (``x``, ``y``, ``z``) and orientation of a one-spin tensor.",
       "properties": {
         "id": {
+          "maximum": 2147483647,
           "minimum": 0,
           "title": "Id",
           "type": "integer"
@@ -311,11 +315,13 @@
       "additionalProperties": false,
       "properties": {
         "id1": {
+          "maximum": 2147483647,
           "minimum": 0,
           "title": "Id1",
           "type": "integer"
         },
         "id2": {
+          "maximum": 2147483647,
           "minimum": 0,
           "title": "Id2",
           "type": "integer"
@@ -337,7 +343,7 @@
     },
     "spins": {
       "patternProperties": {
-        "^[0-9]+$": {
+        "^(0|[1-9][0-9]*)$": {
           "$ref": "#/$defs/Spin"
         }
       },
@@ -387,6 +393,7 @@
     "spin-groups": {
       "items": {
         "items": {
+          "maximum": 2147483647,
           "minimum": 0,
           "type": "integer"
         },

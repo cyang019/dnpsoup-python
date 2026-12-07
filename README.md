@@ -86,10 +86,11 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/ruff check src tests
 ```
 
-The tests load every input in a sibling `../dnpsoup` checkout (or `$DNPSOUP_SRC`):
-1,476 files. If a built `dnpsoup_exec` is found, they also run the real engine on the
-SDK's output. After changing a model, run `dnpsoup schema schema/` and commit the
-result; a test fails if the committed schema is stale.
+The tests load the examples in a sibling `../dnpsoup` checkout or `$DNPSOUP_SRC`.
+Set `DNPSOUP_EXEC` to test with a particular simulator binary. CI builds a pinned
+simulator revision and runs SDK-generated Intensity, BuildUp, FieldProfile, and
+scan1d inputs through it. After changing a model, run `dnpsoup schema schema/`
+and commit the regenerated files.
 
 ## License
 
