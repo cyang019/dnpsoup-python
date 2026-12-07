@@ -20,32 +20,67 @@ def base(scan1d_input):
     return copy.deepcopy(scan1d_input)
 
 
-# ------------------------------------------------------------------ legacy spellings
+# --------------------------------------------------------- spellings the engine reads
 
 
-def test_legacy_spellings_normalize(base):
+def _round_trips(data):
+    out = DnpsoupInput.model_validate(data).to_dict()
+    assert out == data
+    jsonschema.validate(out, json_schema())
+    return out
+
+
+def test_engine_spellings_kept_as_written(base):
+    base = DnpsoupInput.model_validate(base).to_dict()
     base["settings"]["task"] = "Scan1d"
     base["settings"]["task details"]["type"] = "emr-gamma-b1"
     base["settings"]["task details"]["spin"] = "E"
-    sid, spin = next(iter(base["spinsys"]["spins"].items()))
-    spin["T1"] = spin.pop("t1")
-    sec = next(iter(base["pulseseq"]["sections"].values()))
-    sec["type"] = sec["type"].lower()
-    out = DnpsoupInput.model_validate(base).to_dict()
-    assert out["settings"]["task"] == "scan1d"
-    assert out["settings"]["task details"]["type"] == "GammaB1"
-    assert out["settings"]["task details"]["spin"] == "e"
-    assert "t1" in out["spinsys"]["spins"][sid]
-    assert all(i.keys() == {"name", "entries"} for i in out["spinsys"]["interactions"])
-    assert all(t in "e H D C13 N14 N15 O17 BulkH".split() for t in out["spinsys"]["irradiation"])
+    base["settings"]["averaging_scheme"] = "SIMPLE"
+    for spin in base["spinsys"]["spins"].values():
+        spin["T1"] = spin.pop("t1")
+        spin["type"] = {"e": "E", "H": "H1"}.get(spin["type"], spin["type"])
+    base["spinsys"]["irradiation"] = ["E"]
+    for n, inter in enumerate(base["spinsys"]["interactions"]):
+        inter["id"] = n
+    for sec in base["pulseseq"]["sections"].values():
+        sec["type"] = sec["type"].lower()
+    for comp in base["pulseseq"]["components"].values():
+        for key in list(comp):
+            comp[key]["offset"] = None
+            comp[{"e": "E", "H": "H1"}.get(key, key)] = comp.pop(key)
+    _round_trips(base)
 
 
-def test_flat_hardware_keys_normalize(base):
+def test_spin_names_mean_the_same_spin(base):
+    base["spinsys"]["irradiation"] = ["e", "E"]
+    _check(base, "irradiation lists a spin type more than once")
+
+
+def test_relaxation_time_spelled_once(base):
+    spin = next(iter(base["spinsys"]["spins"].values()))
+    spin["T1"] = spin["t1"]
+    _check(base, "'t1' or 'T1', not both")
+
+
+def test_flat_hardware_keys_kept(base):
+    base = DnpsoupInput.model_validate(base).to_dict()
     s = base["settings"]
     s["b0"] = s.pop("Magnet")["b0"]
     s["em_frequency"] = s.pop("Gyrotron")["em_frequency"]
-    out = DnpsoupInput.model_validate(base).to_dict()["settings"]
-    assert "Magnet" in out and "Gyrotron" in out and "b0" not in out
+    _round_trips(base)
+    s["Magnet"] = {"b0": s["b0"]}
+    _check(base, "'Magnet' or 'b0', not both")
+    assert not jsonschema.Draft202012Validator(json_schema()).is_valid(base)
+
+
+def test_empty_scan_spin_is_dropped(base):
+    base["settings"]["task details"]["type"] = "EmrLength"
+    base["settings"]["task details"]["name"] = next(iter(base["pulseseq"]["sections"]))
+    base["settings"]["task details"]["range"] = {"begin": 1, "end": 5, "step": 1}
+    base["settings"]["task details"]["spin"] = ""
+    out = DnpsoupInput.model_validate(base).to_dict()
+    assert "spin" not in out["settings"]["task details"]
+    assert not jsonschema.Draft202012Validator(json_schema()).is_valid(base)
 
 
 # ------------------------------------------------------------------- spin system
@@ -201,16 +236,25 @@ def test_field_profile_exactly_one_sweep(base):
     assert not schema.is_valid(base)
 
 
-def test_field_profile_v1_sweep_moves_into_task_details(base):
+def test_field_profile_sweep_at_top_level(base):
+    base = DnpsoupInput.model_validate(base).to_dict()
     s = base["settings"]
     s.pop("task details")
     s["task"] = "FieldProfile"
     s["field range"] = {"begin": 9.3, "end": 9.4, "step": 0.01}
-    out = DnpsoupInput.model_validate(base).to_dict()["settings"]
-    assert "field range" not in out
-    assert out["task details"] == {"field range": {"begin": 9.3, "end": 9.4, "step": 0.01}}
+    _round_trips(base)
+    schema = jsonschema.Draft202012Validator(json_schema())
+    s["emrs"] = [263e9]
+    _check(base, "exactly one")
+    assert not schema.is_valid(base)
+    del s["emrs"]
     s["task details"] = {"emrs": [263e9]}
-    _check(base, "belongs in 'task details'")
+    _check(base, "put the sweep in one place")
+    assert not schema.is_valid(base)
+    del s["task details"]
+    del s["Gyrotron"]
+    _check(base, "needs Gyrotron")
+    assert not schema.is_valid(base)
 
 
 def test_range_order(base):

@@ -58,9 +58,8 @@ def test_builders_produce_valid_canonical_input(tmp_path):
     path = tmp_path / "se.json"
     sim.save(path)
     raw = json.loads(path.read_text())
-    assert raw["spinsys"]["spins"]["1"]["type"] == "H"
-    sweep = raw["settings"]["task details"]["field range"]
-    assert sweep == {"begin": 9.38, "end": 9.40, "step": 0.005}
+    assert raw["spinsys"]["spins"]["1"]["type"] == "H1"  # kept as written
+    assert raw["settings"]["field range"] == {"begin": 9.38, "end": 9.40, "step": 0.005}
     assert raw["spinsys"]["euler"]["beta"] == pytest.approx(30 * deg)
     jsonschema.validate(raw, dnpsoup.json_schema())
     assert DnpsoupInput.load(path).to_dict() == raw
@@ -125,8 +124,10 @@ def test_schema_is_valid_2020_12(part):
     jsonschema.Draft202012Validator.check_schema(dnpsoup.json_schema(part))
 
 
-def test_schema_has_no_nulls():
-    assert "null" not in json.dumps(dnpsoup.json_schema())
+def test_schema_allows_null_only_for_channel_offset():
+    text = json.dumps(dnpsoup.json_schema()["$defs"])
+    assert text.count('"null"') == 1
+    assert '"null"' in json.dumps(dnpsoup.json_schema()["$defs"]["Channel"])
 
 
 # ----------------------------------------------------------------------- results
@@ -214,7 +215,7 @@ REAL_EXEC = os.environ.get("DNPSOUP_EXEC") or str(DNPSOUP_SRC / "build/dnpsoup_c
 def test_real_engine_accepts_canonical_output(tmp_path):
     """The engine must run what the SDK writes (canonical form, not the legacy one)."""
     sim = build_solid_effect()
-    sim.settings.task_details.field_range = Range(begin=9.385, end=9.395, step=0.005)
+    sim.settings.field_range = Range(begin=9.385, end=9.395, step=0.005)
     run = dnpsoup.run(sim, executable=REAL_EXEC, workdir=tmp_path, timeout=300)
     assert run.result.task == "FieldProfile"
     expected = sim.settings.sweep_values()

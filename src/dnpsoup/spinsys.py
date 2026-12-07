@@ -7,9 +7,9 @@ from collections.abc import Iterable
 from os import PathLike
 from typing import Annotated, Any, Literal
 
-from pydantic import BeforeValidator, Field, field_validator, model_validator
+from pydantic import BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
-from ._base import Euler, Model, SpinType, SpinTypeField, normalize_spin_type
+from ._base import Euler, Model, SpinType, SpinTypeField, spin_kind
 
 _MAX_SPIN_ID = 2**31 - 1
 SpinIdKey = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]*)$")]
@@ -17,26 +17,45 @@ SpinId = Annotated[int, Field(ge=0, le=_MAX_SPIN_ID)]
 Vec3 = tuple[float, float, float]
 
 
+Seconds = Annotated[float, Field(gt=0)]
+
+
 class Spin(Model):
-    """One spin. Coordinates are in Å; ``t1``/``t2`` are relaxation times in seconds."""
+    """One spin. Coordinates are in Å. Relaxation times are in seconds, written
+    ``t1``/``t2`` or ``T1``/``T2`` (one spelling of each)."""
+
+    model_config = ConfigDict(json_schema_extra={"allOf": [
+        {"not": {"required": ["t1", "T1"]}},
+        {"not": {"required": ["t2", "T2"]}},
+    ]})
 
     type: SpinTypeField
     x: float
     y: float
     z: float
-    t1: Annotated[float, Field(gt=0)] | None = None
-    t2: Annotated[float, Field(gt=0)] | None = None
+    t1: Seconds | None = None
+    T1: Seconds | None = None
+    t2: Seconds | None = None
+    T2: Seconds | None = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def _legacy_keys(cls, data: Any) -> Any:
-        # C++ prefers "T1"/"T2" when both spellings are present.
-        if isinstance(data, dict):
-            data = dict(data)
-            for upper, lower in (("T1", "t1"), ("T2", "t2")):
-                if upper in data:
-                    data[lower] = data.pop(upper)
-        return data
+    @model_validator(mode="after")
+    def _one_spelling(self) -> Spin:
+        for lower, upper in (("t1", "T1"), ("t2", "T2")):
+            if getattr(self, lower) is not None and getattr(self, upper) is not None:
+                raise ValueError(f"give {lower!r} or {upper!r}, not both")
+        return self
+
+    @property
+    def kind(self) -> SpinType:
+        return spin_kind(self.type)
+
+    @property
+    def relaxation_t1(self) -> float | None:
+        return self.T1 if self.T1 is not None else self.t1
+
+    @property
+    def relaxation_t2(self) -> float | None:
+        return self.T2 if self.T2 is not None else self.t2
 
 
 class TensorEntries(Model):
@@ -64,18 +83,11 @@ class ScalarEntries(TwoSpinEntries):
     value: float = Field(description="J coupling in Hz")
 
 
-def _drop_legacy_interaction_id(data: Any) -> Any:
-    # dnpsoup_gui writes its own row id next to "entries"; the C++ never reads it.
-    if isinstance(data, dict) and "id" in data:
-        data = {k: v for k, v in data.items() if k != "id"}
-    return data
-
-
 class _InteractionBase(Model):
-    @model_validator(mode="before")
-    @classmethod
-    def _legacy(cls, data: Any) -> Any:
-        return _drop_legacy_interaction_id(data)
+    id: int | None = Field(
+        default=None,
+        description="Label for referring to this interaction; the engine does not read it",
+    )
 
     def spin_ids(self) -> tuple[int, ...]:
         e = self.entries  # type: ignore[attr-defined]
@@ -215,14 +227,16 @@ class SpinSystem(Model):
                             f"custom-relaxation[{r}].operator[{o}]"
                             f" references unknown spin {term.id}"
                         )
-        if len(set(self.irradiation)) != len(self.irradiation):
+        kinds = [spin_kind(t) for t in self.irradiation]
+        if len(set(kinds)) != len(kinds):
             errors.append("irradiation lists a spin type more than once")
         if errors:
             raise ValueError("; ".join(errors))
         return self
 
     def spin_types(self) -> set[SpinType]:
-        return {s.type for s in self.spins.values()}
+        """The kinds of spin present (``H1`` and ``H`` are both ``SpinType.H``)."""
+        return {s.kind for s in self.spins.values()}
 
     # ------------------------------------------------------------------ builders
 
@@ -270,9 +284,10 @@ class SpinSystem(Model):
 
     def irradiate(self, *types: SpinType | str) -> SpinSystem:
         current = list(self.irradiation)
-        for t in map(normalize_spin_type, types):
-            if t not in current:
-                current.append(t)
+        for t in types:
+            name = t.value if isinstance(t, SpinType) else t
+            if spin_kind(name) not in {spin_kind(c) for c in current}:
+                current.append(name)
         self.irradiation = current
         return self
 

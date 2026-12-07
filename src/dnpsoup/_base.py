@@ -1,8 +1,8 @@
-"""Shared building blocks: base model, enums with legacy aliases, Euler angles, ranges.
+"""Shared building blocks: base model, spin names, Euler angles, ranges.
 
-Every enum has one canonical spelling, which is what the JSON Schema allows and what
-the SDK writes. The C++ parser accepts many more spellings; ``*_ALIASES`` map those
-onto the canonical value so that every file the C++ reads today still loads here.
+Names that have several spellings (spin types such as ``H``/``H1``, scan types, ...)
+are accepted in every spelling the engine reads, and kept as written. Helpers such as
+:func:`spin_kind` map a spelling to its meaning for comparisons.
 """
 
 from __future__ import annotations
@@ -10,9 +10,10 @@ from __future__ import annotations
 import json
 import math
 import sys
+from collections.abc import Iterable
 from enum import Enum
 from os import PathLike
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, Literal, TypeVar
 
 from pydantic import (
     BaseModel,
@@ -69,27 +70,22 @@ class Model(BaseModel):
             f.write(text + "\n")
 
 
-def _alias_validator(enum_cls: type[Enum], aliases: dict[str, str], what: str):
-    canonical = {e.value for e in enum_cls}
+def spelling_field(names: Iterable[str], what: str) -> Any:
+    """A string field that accepts exactly ``names`` and keeps the spelling given."""
+    allowed = tuple(names)
 
-    def normalize(value: Any) -> Any:
-        if isinstance(value, enum_cls):
-            return value
-        if isinstance(value, str):
-            if value in canonical:
-                return value
-            if value in aliases:
-                return aliases[value]
-            raise ValueError(
-                f"unknown {what} {value!r}; expected one of {sorted(canonical)}"
-            )
+    def check(value: Any) -> Any:
+        if isinstance(value, Enum):
+            value = value.value
+        if isinstance(value, str) and value not in allowed:
+            raise ValueError(f"unknown {what} {value!r}; expected one of {list(allowed)}")
         return value
 
-    return BeforeValidator(normalize)
+    return Annotated[Literal[allowed], BeforeValidator(check)]  # type: ignore[misc]
 
 
 class SpinType(str, Enum):
-    """Spin species. ``BulkH`` is DNPSOUP's lumped bulk-proton pseudo-spin."""
+    """What a spin name means. ``BulkH`` is DNPSOUP's lumped bulk-proton pseudo-spin."""
 
     e = "e"
     H = "H"
@@ -101,21 +97,33 @@ class SpinType(str, Enum):
     BulkH = "BulkH"
 
 
-SPIN_TYPE_ALIASES = {
-    "E": "e",
-    "H1": "H", "h": "H", "h1": "H",
-    "D1": "D", "d": "D", "d1": "D",
-    "c13": "C13", "n14": "N14", "n15": "N15", "o17": "O17",
-    "HBulk": "BulkH",
+# Every spin name the engine reads (dnpsoup toSpinType), and what it means.
+SPIN_NAMES: dict[str, SpinType] = {
+    "e": SpinType.e, "E": SpinType.e,
+    "H": SpinType.H, "H1": SpinType.H, "h": SpinType.H, "h1": SpinType.H,
+    "D": SpinType.D, "D1": SpinType.D, "d": SpinType.D, "d1": SpinType.D,
+    "C13": SpinType.C13, "c13": SpinType.C13,
+    "N14": SpinType.N14, "n14": SpinType.N14,
+    "N15": SpinType.N15, "n15": SpinType.N15,
+    "O17": SpinType.O17, "o17": SpinType.O17,
+    "BulkH": SpinType.BulkH, "HBulk": SpinType.BulkH,
 }
 
-SpinTypeField = Annotated[SpinType, _alias_validator(SpinType, SPIN_TYPE_ALIASES, "spin type")]
+SpinTypeField = spelling_field(SPIN_NAMES, "spin type")
 
 
-def normalize_spin_type(value: str | SpinType) -> SpinType:
-    if isinstance(value, SpinType):
-        return value
-    return SpinType(SPIN_TYPE_ALIASES.get(value, value))
+def spin_kind(name: str | SpinType) -> SpinType:
+    """The spin a name refers to: ``spin_kind("H1") is spin_kind("H") is SpinType.H``."""
+    if isinstance(name, SpinType):
+        return name
+    try:
+        return SPIN_NAMES[name]
+    except KeyError:
+        raise ValueError(f"unknown spin type {name!r}; expected one of {list(SPIN_NAMES)}") \
+            from None
+
+
+normalize_spin_type = spin_kind  # older name
 
 
 class Euler(Model):

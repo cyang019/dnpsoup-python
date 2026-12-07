@@ -1,8 +1,9 @@
-"""Export the canonical JSON Schema (draft 2020-12) shared by the C++ engine, GUI and SDK.
+"""Export the JSON Schema (draft 2020-12) shared by the C++ engine, GUI and SDK.
 
-The exported schema describes the *canonical* form only: one spelling per enum, no
-legacy keys, optional fields omitted rather than ``null``. The Python models also
-accept the legacy spellings the C++ parser tolerates and rewrite them on save.
+The schema accepts every spelling the engine reads (``H`` and ``H1``, ``t1`` and ``T1``,
+``Magnet`` and ``b0``, ...) and rejects what the engine would ignore: unknown keys, and
+the same thing given twice in two spellings. Optional fields are omitted rather than
+``null``, except a channel ``offset``, which the engine reads as 0.
 
 Rules that span several objects (an interaction must name an existing spin, a scan must
 name an existing component, ...) cannot be written in JSON Schema. They are listed in
@@ -24,12 +25,12 @@ from .pulseseq import PulseSequence
 from .settings import Settings
 from .spinsys import SpinSystem
 
-SCHEMA_VERSION = "2.0.0"
+SCHEMA_VERSION = "2.1.0"
 BASE_ID = f"https://github.com/cyang019/dnpsoup-python/schema/v{SCHEMA_VERSION.split('.')[0]}"
 
 
 class _CanonicalSchema(GenerateJsonSchema):
-    """Optional fields are omitted on disk, never ``null``."""
+    """Optional fields are omitted on disk, not ``null``."""
 
     def nullable_schema(self, schema: Any) -> Any:
         return self.generate_inner(schema["schema"])

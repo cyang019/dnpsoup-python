@@ -73,7 +73,7 @@ objects in any order. Validation runs on `load`, when building `DnpsoupInput`, a
 
 ```bash
 dnpsoup validate inputs/*.json --lint   # check files; non-zero exit on failure
-dnpsoup normalize old.json -o new.json  # rewrite legacy spellings in canonical form
+dnpsoup normalize old.json -o new.json  # rewrite so it passes the schema (spellings kept)
 dnpsoup schema schema/                  # regenerate the JSON Schema files
 dnpsoup run input.json                  # validate, run dnpsoup_exec, report result path
 ```

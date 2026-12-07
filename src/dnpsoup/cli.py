@@ -84,7 +84,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--lint", action="store_true", help="also print physics warnings")
     p.set_defaults(func=_validate)
 
-    p = sub.add_parser("normalize", help="rewrite an input in canonical form")
+    p = sub.add_parser(
+        "normalize",
+        help="rewrite an input so it passes the schema (drops a scan's empty spin;"
+             " spellings are kept)",
+    )
     p.add_argument("input")
     p.add_argument("-o", "--output", help="output file (default: stdout)")
     p.set_defaults(func=_normalize)
