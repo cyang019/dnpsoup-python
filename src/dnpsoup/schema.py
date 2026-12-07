@@ -25,7 +25,7 @@ from .pulseseq import PulseSequence
 from .settings import Settings
 from .spinsys import SpinSystem
 
-SCHEMA_VERSION = "2.1.0"
+SCHEMA_VERSION = "2.1.1"
 BASE_ID = f"https://github.com/cyang019/dnpsoup-python/schema/v{SCHEMA_VERSION.split('.')[0]}"
 
 
@@ -43,12 +43,18 @@ class _CanonicalSchema(GenerateJsonSchema):
 
 
 def _tighten(node: Any) -> Any:
-    """Fix-ups pydantic does not do: object size keywords, and closed pattern maps."""
+    """Fix object size keywords and keep validation errors inside typed maps."""
     if isinstance(node, dict):
         if node.get("type") == "object":
             for old, new in (("minLength", "minProperties"), ("maxLength", "maxProperties")):
                 if old in node:
                     node[new] = node.pop(old)
+            # jsoncons reports errors inside additionalProperties as an invalid map entry.
+            # A start-of-string pattern matches every key and reports each nested error.
+            values = node.get("additionalProperties")
+            if isinstance(values, dict) and not {"properties", "patternProperties"} & node.keys():
+                node["patternProperties"] = {"^": values}
+                node["additionalProperties"] = False
             if "patternProperties" in node and "additionalProperties" not in node:
                 node["additionalProperties"] = False
         for v in node.values():

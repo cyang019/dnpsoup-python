@@ -84,7 +84,7 @@ class PulseSection(_SectionBase):
 class ChirpSection(_SectionBase):
     """Linear frequency sweep of ``span`` Hz on one component."""
 
-    type: Literal["Chirp", "chirp"]
+    type: Literal["Chirp", "chirp", "ChirpPulse", "chirp-pulse"]
     names: Annotated[list[str], Field(min_length=1, max_length=1)]
     span: float
     spin_type: SpinTypeField = Field(alias="spin type")
