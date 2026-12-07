@@ -39,3 +39,8 @@ jobs:
         run: |
           dnpsoup schema schema
           git diff --exit-code -- schema
+      - name: The engine's copy of the schema matches
+        run: |
+          for f in schema/*.schema.json; do
+            diff -u "$f" "dnpsoup-src/$f" || { echo "::error::dnpsoup-src/$f differs; copy schema/*.schema.json into dnpsoup's schema/ folder"; exit 1; }
+          done

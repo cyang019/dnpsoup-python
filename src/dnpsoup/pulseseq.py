@@ -6,9 +6,17 @@ import json
 from os import PathLike
 from typing import Annotated, Any, Literal
 
-from pydantic import BeforeValidator, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import (
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    model_serializer,
+    model_validator,
+)
 
-from ._base import Model, SpinType, SpinTypeField, normalize_spin_type
+from ._base import Model, SpinType, SpinTypeField, spin_kind
 
 Size = Annotated[int, Field(ge=0)]
 Params = dict[str, float]
@@ -20,25 +28,33 @@ class Channel(Model):
 
     frequency: float
     phase: float
-    offset: float = 0.0
+    offset: float | None = Field(
+        default=0.0, description="Hz; null is read as 0",
+        json_schema_extra={"type": ["number", "null"]},  # the one field written as null
+    )
 
-    @model_validator(mode="before")
-    @classmethod
-    def _null_offset(cls, data: Any) -> Any:
-        if isinstance(data, dict) and data.get("offset", 0.0) is None:
-            data = {k: v for k, v in data.items() if k != "offset"}
-        return data
+    @model_serializer(mode="wrap")
+    def _keep_null_offset(self, handler: SerializerFunctionWrapHandler) -> Any:
+        out = handler(self)
+        if self.offset is None and isinstance(out, dict):
+            out["offset"] = None  # written as given, even when dumping with exclude_none
+        return out
 
 
 def _normalize_channel_keys(data: Any) -> Any:
     if not isinstance(data, dict):
         return data
     normalized = {}
+    kinds: dict[SpinType, str] = {}
     for key, value in data.items():
-        spin = normalize_spin_type(key) if isinstance(key, str) else key
-        if spin in normalized:
-            raise ValueError(f"duplicate pulse channel for spin type {spin.value!r}")
-        normalized[spin] = value
+        name = key.value if isinstance(key, SpinType) else key
+        kind = spin_kind(name) if isinstance(name, str) else None
+        if kind is not None and kind in kinds:
+            raise ValueError(
+                f"duplicate pulse channel: {kinds[kind]!r} and {name!r} are the same spin type")
+        if kind is not None:
+            kinds[kind] = name
+        normalized[name] = value
     return normalized
 
 
@@ -59,7 +75,7 @@ class _SectionBase(Model):
 class PulseSection(_SectionBase):
     """Apply one component for ``size`` increments."""
 
-    type: Literal["Pulse"]
+    type: Literal["Pulse", "pulse"]
     names: Annotated[list[str], Field(min_length=1, max_length=1)] = Field(
         description="Exactly one component name"
     )
@@ -68,14 +84,14 @@ class PulseSection(_SectionBase):
 class ChirpSection(_SectionBase):
     """Linear frequency sweep of ``span`` Hz on one component."""
 
-    type: Literal["Chirp"]
+    type: Literal["Chirp", "chirp"]
     names: Annotated[list[str], Field(min_length=1, max_length=1)]
     span: float
     spin_type: SpinTypeField = Field(alias="spin type")
 
 
 class DelaySection(_SectionBase):
-    type: Literal["Delay"]
+    type: Literal["Delay", "delay"]
     names: Annotated[list[str], Field(max_length=0)] = Field(default_factory=list)
 
 
@@ -87,29 +103,14 @@ class Phase0(Model):
 class SectionGroup(_SectionBase):
     """Repeat the named child sections ``size`` times, in order."""
 
-    type: Literal["Section"]
+    type: Literal["Section", "section"]
     names: Annotated[list[str], Field(min_length=1)] = Field(description="Child section names")
     phase0: Phase0 | None = None
-
-
-_SECTION_TYPE_ALIASES = {
-    "pulse": "Pulse", "delay": "Delay", "chirp": "Chirp", "section": "Section",
-}
-
-
-def _normalize_section(data: Any) -> Any:
-    if isinstance(data, dict) and isinstance(data.get("type"), str):
-        t = data["type"]
-        t = _SECTION_TYPE_ALIASES.get(t, _SECTION_TYPE_ALIASES.get(t.lower(), t)) \
-            if t not in _SECTION_TYPE_ALIASES.values() else t
-        data = {**data, "type": t}
-    return data
 
 
 Section = Annotated[
     PulseSection | ChirpSection | DelaySection | SectionGroup,
     Field(discriminator="type"),
-    BeforeValidator(_normalize_section),
 ]
 
 
@@ -146,9 +147,10 @@ class PulseSequence(Model):
                 comp = sec.names[0]
                 if comp not in self.components:
                     errors.append(f"section {sname!r} references unknown component {comp!r}")
-                elif isinstance(sec, ChirpSection) and sec.spin_type not in self.components[comp]:
+                elif isinstance(sec, ChirpSection) and spin_kind(sec.spin_type) not in {
+                        spin_kind(t) for t in self.components[comp]}:
                     errors.append(
-                        f"chirp section {sname!r} sweeps {sec.spin_type.value!r} but component"
+                        f"chirp section {sname!r} sweeps {sec.spin_type!r} but component"
                         f" {comp!r} has no such channel"
                     )
             elif isinstance(sec, SectionGroup):
@@ -186,7 +188,8 @@ class PulseSequence(Model):
         return None
 
     def channel_types(self) -> set[SpinType]:
-        return {t for comp in self.components.values() for t in comp}
+        """The kinds of spin the components drive."""
+        return {spin_kind(t) for comp in self.components.values() for t in comp}
 
     def duration(self) -> float:
         """Total length of one pass through ``sequence``, in seconds."""

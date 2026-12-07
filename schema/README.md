@@ -15,41 +15,49 @@ All are JSON Schema draft 2020-12. They are **generated** from the Python models
 `src/dnpsoup/` with `dnpsoup schema`; do not edit them by hand. CI fails if they are
 out of date.
 
-## Canonical form
+## Spellings
 
-The schema accepts one spelling of everything. That is what all three programs should
-write. Readers may also accept the legacy spellings below while old files exist; the
-SDK does, and `dnpsoup normalize old.json -o new.json` rewrites a file to the canonical form.
+The schema accepts every spelling the engine reads. They are domain terms, not legacy
+forms: `H1` and `H` are both names for a proton. Files keep the spelling they were
+written with; the SDK reads and writes them unchanged. What the schema rejects is what
+the engine would ignore: unknown keys, and the same setting given twice in two
+spellings (`t1` and `T1`, `Magnet` and `b0`).
 
-| Thing | Canonical | Legacy spellings the C++ parser accepts today |
-| --- | --- | --- |
-| Spin type | `e` `H` `D` `C13` `N14` `N15` `O17` `BulkH` | `E`, `H1` `h` `h1`, `D1` `d` `d1`, lowercase isotopes, `HBulk` |
-| Section type | `Pulse` `Delay` `Chirp` `Section` | lowercase |
-| Task | `EigenValues` `Intensity` `BuildUp` `PowderIntensity` `PowderBuildUp` `PowderBuildUpEnhancement` `FieldProfile` `scan1d` `scan2d` | `Scan1d`, `Scan2d` |
-| Scan type | `GammaB1` `EmrPhase` `EmrLength` | about 25 variants (`EmrGammaB1Type`, `emr-gamma-b1`, ...) |
-| Relaxation time | `t1`, `t2` | `T1`, `T2` |
-| Hardware | `"Magnet": {"b0"}`, `"Gyrotron": {"em_frequency"}` | top-level `b0`, `em_frequency` |
-| FieldProfile sweep | in `task details` | at the top level (schema v1) |
-| Interaction | `{"name", "entries"}` | an extra top-level `id` (written by the GUI, never read) |
-| Spin ID key | decimal digits with no leading zeros | leading zeros on a unique numeric ID |
-| Scan spin | omitted when the scan needs none | `"spin": ""` |
-| Channel offset | number (default 0) | `null` |
-| `averaging_scheme` | `"simple"` or omitted | `Simple`, `SIMPLE` |
+| Thing | Accepted spellings |
+| --- | --- |
+| Spin type | `e` `E`; `H` `H1` `h` `h1`; `D` `D1` `d` `d1`; `C13` `c13`; `N14` `n14`; `N15` `n15`; `O17` `o17`; `BulkH` `HBulk` |
+| Relaxation time | `t1` or `T1`, `t2` or `T2` (one of each) |
+| Section type | `Pulse` `pulse`, `Delay` `delay`, `Chirp` `chirp`, `Section` `section` |
+| Task | as listed below; also `Scan1d`, `Scan2d` |
+| Scan type | `GammaB1`, `EmrPhase`, `EmrLength`, and their variants such as `EmrGammaB1Type`, `EMRLength`, `emr-phase` (the full list is in the schema) |
+| Hardware | `"Magnet": {"b0"}` or top-level `b0`; `"Gyrotron": {"em_frequency"}` or top-level `em_frequency` |
+| FieldProfile sweep | in `task details` or at the top level, not both |
+| Channel offset | a number, or `null` (read as 0) |
+| `averaging_scheme` | `simple`, `Simple` or `SIMPLE` |
+| Spin ID key | decimal digits without leading zeros |
 
-Optional fields are **omitted**, never `null`. Units: Hz, s, T, K, Å and radians
-(channel `phase` is in degrees).
+Two things are optional labels the engine does not read: an interaction's `id`, which
+tells interactions of the same kind apart (all hyperfine couplings share the name
+`hyperfine`), and a pulse sequence's `name`.
+
+A scan's `"spin": ""` is rejected: leave `spin` out when the scan type needs none. The
+SDK drops an empty spin when it reads a file.
+
+Optional fields are omitted rather than `null`, except a channel `offset`. Units: Hz, s,
+T, K, Å and radians (channel `phase` is in degrees).
 
 ## Settings: `task` and `task details`
 
 `task` says what is computed. `task details` holds the parameters that belong to that
-task alone, and is omitted when the task has none. Everything shared by all tasks stays
+task alone, and is omitted when the task has none. (A FieldProfile sweep may also stay
+at the top level, as files written before schema v2 have it.) Everything shared by all tasks stays
 at the top level: `acq`, `Magnet`, `Gyrotron`, `Probe`, `euler`, `euler_scheme` or
 `eulers`, `averaging_scheme` and `ncores`.
 
 | `task` | `task details` |
 | --- | --- |
 | `EigenValues`, `Intensity`, `PowderIntensity` | omitted |
-| `BuildUp`, `PowderBuildUp`, `PowderBuildUpEnhancement` | `sampling_step_size` (default 1) |
+| `BuildUp`, `PowderBuildUp`, `PowderBuildUpEnhancement` | `sampling_step_size` (default 1); may be omitted |
 | `FieldProfile` | exactly one of `fields`, `field range`, `emrs`, `emr range` |
 | `scan1d` | `type`, `name`, `spin`, `range` |
 | `scan2d` | `type1`, `name1`, `spin1`, `range1`, `type2`, `name2`, `spin2`, `range2` |
@@ -58,7 +66,7 @@ Powder averaging is part of the task name (`PowderIntensity`, ...), not of
 `task details`.
 
 Use `pulseseq: {}` or `pulseseq: {"sequence": []}` for a simulation without pulses.
-The SDK writes an empty `sequence` when normalizing either form.
+The SDK writes an empty `sequence` for either form.
 
 Field-profile ranges accept equal bounds for a single point. A zero step
 targets 100 points for distinct bounds. Scans use an exclusive upper bound and
@@ -120,8 +128,8 @@ spelling.
 
 ## Versioning
 
-v2.0.0 moved the FieldProfile sweep into `task details`. The SDK reads v1 files and
-`dnpsoup normalize` rewrites them; the C++ engine reads both forms.
+v2.0.0 added `task details` for the FieldProfile sweep. v2.1.0 accepts every spelling
+the engine reads, kept as written, and the FieldProfile sweep at the top level again.
 
 `x-dnpsoup-schema-version` follows semver. A change that rejects documents that used to
 be valid is a major bump. A new optional field is minor. Descriptions are patch.

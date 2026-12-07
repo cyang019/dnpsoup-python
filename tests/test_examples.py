@@ -39,17 +39,19 @@ def test_corpus_is_large():
 
 
 def test_all_full_inputs():
+    """Each example passes the schema as written and round-trips unchanged."""
     validator = jsonschema.Draft202012Validator(json_schema())
     failures = []
     for p in FULL:
+        raw = json.loads(p.read_text())
         try:
-            sim = DnpsoupInput.load(p)
+            out = DnpsoupInput.load(p).to_dict()
         except ValueError as err:
             failures.append(f"{p.relative_to(EXAMPLES)}: {err}")
             continue
-        canonical = sim.to_dict()
-        assert DnpsoupInput.model_validate(canonical).to_dict() == canonical, p
-        errors = [e.message for e in validator.iter_errors(canonical)]
+        if out != raw:
+            failures.append(f"{p.relative_to(EXAMPLES)}: does not round-trip unchanged")
+        errors = [e.message for e in validator.iter_errors(raw)]
         if errors:
             failures.append(f"{p.relative_to(EXAMPLES)}: schema: {errors[:2]}")
     assert not failures, "\n".join(failures[:20])
