@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: cyang019/dnpsoup
-          ref: 431754e5f6f708fafac4c9eb94fc6ed2d860b7cb  # dnpsoup main, PR #6 (schema 2.1.0)
+          ref: fe2c2ca32eb7c7a5b6a8eff1e7115863d6141d8a  # DNPSOUP schema 2.1.1
           path: dnpsoup-src
           submodules: recursive
       - name: Build the native simulator

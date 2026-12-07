@@ -56,6 +56,19 @@ def test_spin_names_mean_the_same_spin(base):
     _check(base, "irradiation lists a spin type more than once")
 
 
+@pytest.mark.parametrize("alias", ["ChirpPulse", "chirp-pulse"])
+def test_legacy_chirp_spellings_round_trip(base, alias):
+    base = DnpsoupInput.model_validate(base).to_dict()
+    seq = base["pulseseq"]
+    component = next(name for name, channels in seq["components"].items() if "e" in channels)
+    seq["sections"]["legacy_chirp"] = {
+        "type": alias, "size": 8, "params": {}, "names": [component],
+        "span": 1e6, "spin type": "e",
+    }
+    seq["sequence"].append("legacy_chirp")
+    _round_trips(base)
+
+
 def test_relaxation_time_spelled_once(base):
     spin = next(iter(base["spinsys"]["spins"].values()))
     spin["T1"] = spin["t1"]

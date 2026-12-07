@@ -27,7 +27,7 @@ spellings (`t1` and `T1`, `Magnet` and `b0`).
 | --- | --- |
 | Spin type | `e` `E`; `H` `H1` `h` `h1`; `D` `D1` `d` `d1`; `C13` `c13`; `N14` `n14`; `N15` `n15`; `O17` `o17`; `BulkH` `HBulk` |
 | Relaxation time | `t1` or `T1`, `t2` or `T2` (one of each) |
-| Section type | `Pulse` `pulse`, `Delay` `delay`, `Chirp` `chirp`, `Section` `section` |
+| Section type | `Pulse` `pulse`, `Delay` `delay`, `Chirp` `chirp` `ChirpPulse` `chirp-pulse`, `Section` `section` |
 | Task | as listed below; also `Scan1d`, `Scan2d` |
 | Scan type | `GammaB1`, `EmrPhase`, `EmrLength`, and their variants such as `EmrGammaB1Type`, `EMRLength`, `emr-phase` (the full list is in the schema) |
 | Hardware | `"Magnet": {"b0"}` or top-level `b0`; `"Gyrotron": {"em_frequency"}` or top-level `em_frequency` |
@@ -116,20 +116,15 @@ in T1, the orientation source in T2, and the dependency of `gamma_cnt` on `spher
 - X3. A `GammaB1`/`EmrPhase` scan names a component that has the scanned spin channel;
   an `EmrLength` scan names a section.
 
-## Things the SDK rejects that the C++ silently ignores
-
-- Unknown keys anywhere, such as a misspelled `"Gyroton"`. The C++ ignores them.
-- Keys a task never reads, such as `field range` on a `BuildUp` task or a scan in the
-  `task details` of a `FieldProfile` task.
-
-The C++ rejects unknown interaction names, such as `"Scalar"` for `"scalar"`, and unknown
-tasks, such as `"BuildUpEnhancement"`. The SDK rejects them too, with a hint at the right
-spelling.
+The SDK and the CLI reject unknown keys, settings that belong to a different task,
+and unknown interaction or task names. The CLI validates the complete input when you
+pass a single file, and validates each part when you pass three separate files.
 
 ## Versioning
 
 v2.0.0 added `task details` for the FieldProfile sweep. v2.1.0 accepts every spelling
 the engine reads, kept as written, and the FieldProfile sweep at the top level again.
+v2.1.1 restores the legacy chirp aliases and exposes field errors inside maps.
 
 `x-dnpsoup-schema-version` follows semver. A change that rejects documents that used to
 be valid is a major bump. A new optional field is minor. Descriptions are patch.
