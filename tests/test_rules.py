@@ -1,0 +1,220 @@
+"""One test per validation rule (see schema/README.md). Each starts from a valid input
+and breaks exactly one thing."""
+
+import copy
+
+import pytest
+
+from dnpsoup import DnpsoupInput
+
+
+def _check(data, match):
+    with pytest.raises(ValueError, match=match):
+        DnpsoupInput.model_validate(data)
+
+
+@pytest.fixture
+def base(scan1d_input):
+    DnpsoupInput.model_validate(scan1d_input)  # sanity: the base is valid
+    return copy.deepcopy(scan1d_input)
+
+
+# ------------------------------------------------------------------ legacy spellings
+
+
+def test_legacy_spellings_normalize(base):
+    base["settings"]["task"] = "Scan1d"
+    base["settings"]["task details"]["type"] = "emr-gamma-b1"
+    base["settings"]["task details"]["spin"] = "E"
+    sid, spin = next(iter(base["spinsys"]["spins"].items()))
+    spin["T1"] = spin.pop("t1")
+    sec = next(iter(base["pulseseq"]["sections"].values()))
+    sec["type"] = sec["type"].lower()
+    out = DnpsoupInput.model_validate(base).to_dict()
+    assert out["settings"]["task"] == "scan1d"
+    assert out["settings"]["task details"]["type"] == "GammaB1"
+    assert out["settings"]["task details"]["spin"] == "e"
+    assert "t1" in out["spinsys"]["spins"][sid]
+    assert all(i.keys() == {"name", "entries"} for i in out["spinsys"]["interactions"])
+    assert all(t in "e H D C13 N14 N15 O17 BulkH".split() for t in out["spinsys"]["irradiation"])
+
+
+def test_flat_hardware_keys_normalize(base):
+    s = base["settings"]
+    s["b0"] = s.pop("Magnet")["b0"]
+    s["em_frequency"] = s.pop("Gyrotron")["em_frequency"]
+    out = DnpsoupInput.model_validate(base).to_dict()["settings"]
+    assert "Magnet" in out and "Gyrotron" in out and "b0" not in out
+
+
+# ------------------------------------------------------------------- spin system
+
+
+def test_unknown_key_rejected(base):
+    base["settings"]["Gyroton"] = {"em_frequency": 1e9}  # README typo
+    _check(base, "Gyroton")
+
+
+def test_scalar_capitalized_rejected(base):
+    ids = [int(k) for k in base["spinsys"]["spins"]][:2]
+    base["spinsys"]["interactions"].append(
+        {"name": "Scalar", "entries": {"id1": ids[0], "id2": ids[1], "value": 1.0}})
+    _check(base, "did you mean 'scalar'")
+
+
+def test_interaction_unknown_spin(base):
+    base["spinsys"]["interactions"].append(
+        {"name": "dipole", "entries": {"id1": 0, "id2": 999}})
+    _check(base, "unknown spin 999")
+
+
+def test_interaction_self_coupling(base):
+    base["spinsys"]["interactions"].append({"name": "dipole", "entries": {"id1": 0, "id2": 0}})
+    _check(base, "itself")
+
+
+def test_spin_id_must_be_integer(base):
+    base["spinsys"]["spins"]["e1"] = base["spinsys"]["spins"]["0"]
+    _check(base, "e1")
+
+
+def test_bad_spin_type(base):
+    base["spinsys"]["spins"]["0"]["type"] = "P31"
+    _check(base, "unknown spin type 'P31'")
+
+
+def test_spin_group_unknown_spin(base):
+    base["spinsys"]["spin-groups"] = [[0, 42]]
+    _check(base, "spin-groups.*42")
+
+
+def test_custom_relaxation_unknown_spin(base):
+    base["spinsys"]["custom-relaxation"] = [
+        {"operator": [{"scale": 1.0, "terms": [{"id": 77, "type": "+"}]}], "t": 1.0}]
+    _check(base, "custom-relaxation.*77")
+
+
+# ---------------------------------------------------------------- pulse sequence
+
+
+def test_sequence_unknown_section(base):
+    base["pulseseq"]["sequence"].append("nope")
+    _check(base, "unknown section 'nope'")
+
+
+def test_pulse_unknown_component(base):
+    base["pulseseq"]["sections"]["bad"] = {"type": "Pulse", "size": 1, "names": ["ghost"]}
+    _check(base, "unknown component 'ghost'")
+
+
+def test_pulse_needs_exactly_one_component(base):
+    comp = next(iter(base["pulseseq"]["components"]))
+    base["pulseseq"]["sections"]["bad"] = {"type": "Pulse", "size": 1, "names": [comp, comp]}
+    _check(base, "at most 1")
+
+
+def test_delay_has_no_names(base):
+    base["pulseseq"]["sections"]["bad"] = {"type": "Delay", "size": 1, "names": ["x"]}
+    _check(base, "at most 0")
+
+
+def test_section_cycle(base):
+    secs = base["pulseseq"]["sections"]
+    secs["a"] = {"type": "Section", "size": 1, "names": ["b"]}
+    secs["b"] = {"type": "Section", "size": 1, "names": ["a"]}
+    _check(base, "cycle")
+
+
+def test_negative_size(base):
+    next(iter(base["pulseseq"]["sections"].values()))["size"] = -1
+    _check(base, "greater than or equal to 0")
+
+
+def test_component_drives_absent_spin(base):
+    base["pulseseq"]["components"]["extra"] = {"C13": {"frequency": 1e5, "phase": 0}}
+    _check(base, "drives 'C13'")
+
+
+def test_chirp_channel_must_exist(base):
+    comp = next(iter(base["pulseseq"]["components"]))
+    base["pulseseq"]["sections"]["ch"] = {
+        "type": "Chirp", "size": 1, "names": [comp], "span": 1e6, "spin type": "H"}
+    _check(base, "no such channel")
+
+
+# ---------------------------------------------------------------------- settings
+
+
+def test_acq_must_be_present(base):
+    base["settings"]["acq"] = "C13"
+    _check(base, "acq 'C13'")
+
+
+def test_unknown_task(base):
+    base["settings"]["task"] = "BuildUpEnhancement"
+    _check(base, "unknown task")
+
+
+def test_powder_needs_orientations(base):
+    base["settings"].pop("euler_scheme", None)
+    base["settings"].pop("eulers", None)
+    _check(base, "euler_scheme")
+
+
+def test_both_orientation_sources(base):
+    base["settings"]["eulers"] = [{"alpha": 0, "beta": 0, "gamma": 0}]
+    base["settings"]["euler_scheme"] = {"zcw": 2}
+    _check(base, "not both")
+
+
+def test_probe_required(base):
+    del base["settings"]["Probe"]
+    _check(base, "Probe")
+
+
+def test_field_profile_exactly_one_sweep(base):
+    s = base["settings"]
+    s.pop("task details")
+    s["task"] = "FieldProfile"
+    _check(base, "exactly one")
+    s["field range"] = {"begin": 9.3, "end": 9.4, "step": 0.01}
+    s["emrs"] = [263e9]
+    _check(base, "exactly one")
+    del s["emrs"]
+    DnpsoupInput.model_validate(base)
+    del s["Gyrotron"]
+    _check(base, "needs Gyrotron")
+
+
+def test_range_order(base):
+    base["settings"]["task details"]["range"] = {"begin": 5, "end": 1, "step": 1}
+    _check(base, "before begin")
+
+
+def test_scan_gamma_b1_needs_spin(base):
+    td = base["settings"]["task details"]
+    td["type"] = "GammaB1"
+    td["spin"] = ""
+    _check(base, "needs a spin")
+
+
+def test_scan_name_must_exist(base):
+    td = base["settings"]["task details"]
+    td["type"] = "EmrLength"
+    td["name"] = "ghost"
+    td["range"] = {"begin": 1, "end": 5, "step": 1}
+    _check(base, "not a pulseseq section")
+
+
+def test_scan_length_range_integer(base):
+    td = base["settings"]["task details"]
+    td["type"] = "EmrLength"
+    td["name"] = next(iter(base["pulseseq"]["sections"]))
+    td["range"] = {"begin": 1, "end": 5, "step": 0.5}
+    _check(base, "integer")
+
+
+def test_lint_flags_unirradiated_channel(base):
+    base["spinsys"]["irradiation"] = []
+    notes = DnpsoupInput.model_validate(base).lint()
+    assert any("irradiation" in n for n in notes)

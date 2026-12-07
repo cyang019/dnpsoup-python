@@ -1,0 +1,277 @@
+"""Spin system: spins, their interactions, and optional relaxation extras."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from os import PathLike
+from typing import Annotated, Any, Literal
+
+from pydantic import BeforeValidator, Field, model_validator
+
+from ._base import Euler, Model, SpinType, SpinTypeField, normalize_spin_type
+
+SpinIdKey = Annotated[str, Field(pattern=r"^[0-9]+$")]
+SpinId = Annotated[int, Field(ge=0)]
+Vec3 = tuple[float, float, float]
+
+
+class Spin(Model):
+    """One spin. Coordinates are in Å; ``t1``/``t2`` are relaxation times in seconds."""
+
+    type: SpinTypeField
+    x: float
+    y: float
+    z: float
+    t1: Annotated[float, Field(gt=0)] | None = None
+    t2: Annotated[float, Field(gt=0)] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_keys(cls, data: Any) -> Any:
+        # C++ prefers "T1"/"T2" when both spellings are present.
+        if isinstance(data, dict):
+            data = dict(data)
+            for upper, lower in (("T1", "t1"), ("T2", "t2")):
+                if upper in data:
+                    data[lower] = data.pop(upper)
+        return data
+
+
+class TensorEntries(Model):
+    """Principal values (``x``, ``y``, ``z``) and orientation of a one-spin tensor."""
+
+    id: SpinId
+    x: float
+    y: float
+    z: float
+    euler: Euler = Field(default_factory=Euler)
+
+
+class TwoSpinEntries(Model):
+    id1: SpinId
+    id2: SpinId
+
+    @model_validator(mode="after")
+    def _distinct(self) -> TwoSpinEntries:
+        if self.id1 == self.id2:
+            raise ValueError(f"an interaction cannot couple spin {self.id1} to itself")
+        return self
+
+
+class ScalarEntries(TwoSpinEntries):
+    value: float = Field(description="J coupling in Hz")
+
+
+def _drop_legacy_interaction_id(data: Any) -> Any:
+    # dnpsoup_gui writes its own row id next to "entries"; the C++ never reads it.
+    if isinstance(data, dict) and "id" in data:
+        data = {k: v for k, v in data.items() if k != "id"}
+    return data
+
+
+class _InteractionBase(Model):
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy(cls, data: Any) -> Any:
+        return _drop_legacy_interaction_id(data)
+
+    def spin_ids(self) -> tuple[int, ...]:
+        e = self.entries  # type: ignore[attr-defined]
+        return (e.id,) if isinstance(e, TensorEntries) else (e.id1, e.id2)
+
+
+class ShieldingInteraction(_InteractionBase):
+    """Electron g-tensor (principal values are g values)."""
+
+    name: Literal["shielding"]
+    entries: TensorEntries
+
+
+class CsaInteraction(_InteractionBase):
+    """Nuclear chemical-shift anisotropy (principal values in ppm)."""
+
+    name: Literal["csa"]
+    entries: TensorEntries
+
+
+class DipolarInteraction(_InteractionBase):
+    """Through-space dipolar coupling computed from spin coordinates.
+
+    ``hyperfine`` (electron-nucleus), ``dipole`` and ``throughspace`` are all
+    computed the same way by the engine; the name documents intent.
+    """
+
+    name: Literal["dipole", "hyperfine", "throughspace"]
+    entries: TwoSpinEntries
+
+
+class ScalarInteraction(_InteractionBase):
+    name: Literal["scalar"]
+    entries: ScalarEntries
+
+
+_INTERACTION_NAMES = {"shielding", "csa", "dipole", "hyperfine", "throughspace", "scalar"}
+
+
+def _check_interaction_name(data: Any) -> Any:
+    if isinstance(data, dict) and isinstance(data.get("name"), str):
+        name = data["name"]
+        if name not in _INTERACTION_NAMES:
+            hint = ""
+            if name.lower() in _INTERACTION_NAMES:
+                hint = (
+                    f"; did you mean {name.lower()!r}? Names are case-sensitive and the"
+                    " C++ engine silently skips interactions it does not recognize"
+                )
+            raise ValueError(f"unknown interaction name {name!r}{hint}")
+    return data
+
+
+Interaction = Annotated[
+    ShieldingInteraction | CsaInteraction | DipolarInteraction | ScalarInteraction,
+    Field(discriminator="name"),
+    BeforeValidator(_check_interaction_name),
+]
+
+
+class RelaxationTerm(Model):
+    id: SpinId
+    type: Literal["+", "-", "x", "y", "z", "i"]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _case(cls, data: Any) -> Any:
+        if isinstance(data, dict) and isinstance(data.get("type"), str):
+            data = {**data, "type": data["type"].lower()}
+        return data
+
+
+class RelaxationOperator(Model):
+    """Product operator ``scale * term1 * term2 * ...``."""
+
+    scale: float
+    terms: Annotated[list[RelaxationTerm], Field(min_length=1)]
+
+
+class CustomRelaxation(Model):
+    """Extra relaxation channel: sum of ``operator`` terms with time constant ``t`` (s)."""
+
+    operator: Annotated[list[RelaxationOperator], Field(min_length=1)]
+    t: Annotated[float, Field(gt=0)]
+    scale: float | None = None
+
+
+class SpinSystem(Model):
+    euler: Euler = Field(default_factory=Euler, description="Molecule frame orientation (rad)")
+    spins: dict[SpinIdKey, Spin] = Field(default_factory=dict)
+    interactions: list[Interaction] = Field(default_factory=list)
+    irradiation: list[SpinTypeField] = Field(
+        default_factory=list,
+        description="Spin types that microwave/RF components act on",
+    )
+    spin_groups: list[list[SpinId]] | None = Field(default=None, alias="spin-groups")
+    custom_relaxation: list[CustomRelaxation] | None = Field(
+        default=None, alias="custom-relaxation"
+    )
+
+    # ---------------------------------------------------------------- validation
+
+    @model_validator(mode="after")
+    def _references(self) -> SpinSystem:
+        ids = {int(k) for k in self.spins}
+        errors = []
+        for i, inter in enumerate(self.interactions):
+            for sid in inter.spin_ids():
+                if sid not in ids:
+                    errors.append(
+                        f"interactions[{i}] ({inter.name}) references unknown spin {sid}")
+        for g, group in enumerate(self.spin_groups or []):
+            for sid in group:
+                if sid not in ids:
+                    errors.append(f"spin-groups[{g}] references unknown spin {sid}")
+        for r, relax in enumerate(self.custom_relaxation or []):
+            for o, op in enumerate(relax.operator):
+                for term in op.terms:
+                    if term.id not in ids:
+                        errors.append(
+                            f"custom-relaxation[{r}].operator[{o}]"
+                            f" references unknown spin {term.id}"
+                        )
+        if len(set(self.irradiation)) != len(self.irradiation):
+            errors.append("irradiation lists a spin type more than once")
+        if errors:
+            raise ValueError("; ".join(errors))
+        return self
+
+    def spin_types(self) -> set[SpinType]:
+        return {s.type for s in self.spins.values()}
+
+    # ------------------------------------------------------------------ builders
+
+    def add_spin(
+        self,
+        type: SpinType | str,
+        xyz: Vec3 = (0.0, 0.0, 0.0),
+        *,
+        t1: float | None = None,
+        t2: float | None = None,
+        id: int | None = None,
+    ) -> int:
+        """Add a spin and return its id (next free integer unless given)."""
+        if id is None:
+            id = max((int(k) for k in self.spins), default=-1) + 1
+        if str(id) in self.spins:
+            raise ValueError(f"spin {id} already exists")
+        spin = Spin(type=type, x=xyz[0], y=xyz[1], z=xyz[2], t1=t1, t2=t2)
+        self.spins = {**self.spins, str(id): spin}
+        return id
+
+    def _add(self, interaction: Any) -> SpinSystem:
+        self.interactions = [*self.interactions, interaction]
+        return self
+
+    def add_shielding(self, spin: int, g: Vec3, euler: Euler | None = None) -> SpinSystem:
+        return self._add(ShieldingInteraction(name="shielding", entries=TensorEntries(
+            id=spin, x=g[0], y=g[1], z=g[2], euler=euler or Euler())))
+
+    def add_csa(self, spin: int, ppm: Vec3, euler: Euler | None = None) -> SpinSystem:
+        return self._add(CsaInteraction(name="csa", entries=TensorEntries(
+            id=spin, x=ppm[0], y=ppm[1], z=ppm[2], euler=euler or Euler())))
+
+    def add_hyperfine(self, electron: int, nucleus: int) -> SpinSystem:
+        return self._add(DipolarInteraction(
+            name="hyperfine", entries=TwoSpinEntries(id1=electron, id2=nucleus)))
+
+    def add_dipole(self, spin1: int, spin2: int) -> SpinSystem:
+        return self._add(DipolarInteraction(
+            name="dipole", entries=TwoSpinEntries(id1=spin1, id2=spin2)))
+
+    def add_scalar(self, spin1: int, spin2: int, hz: float) -> SpinSystem:
+        entries = ScalarEntries(id1=spin1, id2=spin2, value=hz)
+        return self._add(ScalarInteraction(name="scalar", entries=entries))
+
+    def irradiate(self, *types: SpinType | str) -> SpinSystem:
+        current = list(self.irradiation)
+        for t in map(normalize_spin_type, types):
+            if t not in current:
+                current.append(t)
+        self.irradiation = current
+        return self
+
+    def add_spin_group(self, ids: Iterable[int]) -> SpinSystem:
+        self.spin_groups = [*(self.spin_groups or []), list(ids)]
+        return self
+
+    # ----------------------------------------------------------------------- I/O
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> SpinSystem:
+        if "spinsys" in data and "spins" not in data:
+            data = data["spinsys"]
+        return cls.model_validate(data)
+
+    @classmethod
+    def load(cls, path: str | PathLike[str]) -> SpinSystem:
+        with open(path, encoding="utf-8") as f:
+            return cls.from_dict(json.load(f))
