@@ -71,7 +71,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tests
+          # the tests compare against the committed schema and list the notebooks
+          sparse-checkout: |
+            tests
+            schema
+            notebooks
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
