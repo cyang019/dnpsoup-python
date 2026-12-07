@@ -7,12 +7,13 @@ from collections.abc import Iterable
 from os import PathLike
 from typing import Annotated, Any, Literal
 
-from pydantic import BeforeValidator, Field, model_validator
+from pydantic import BeforeValidator, Field, field_validator, model_validator
 
 from ._base import Euler, Model, SpinType, SpinTypeField, normalize_spin_type
 
-SpinIdKey = Annotated[str, Field(pattern=r"^[0-9]+$")]
-SpinId = Annotated[int, Field(ge=0)]
+_MAX_SPIN_ID = 2**31 - 1
+SpinIdKey = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]*)$")]
+SpinId = Annotated[int, Field(ge=0, le=_MAX_SPIN_ID)]
 Vec3 = tuple[float, float, float]
 
 
@@ -176,6 +177,22 @@ class SpinSystem(Model):
     )
 
     # ---------------------------------------------------------------- validation
+
+    @field_validator("spins", mode="before")
+    @classmethod
+    def _canonical_spin_ids(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        spins = {}
+        for key, spin in data.items():
+            if isinstance(key, str) and key.isascii() and key.isdecimal():
+                key = key.lstrip("0") or "0"
+                if len(key) > 10 or int(key) > _MAX_SPIN_ID:
+                    raise ValueError(f"spin ID {key} exceeds the engine maximum {_MAX_SPIN_ID}")
+            if key in spins:
+                raise ValueError(f"duplicate numeric spin ID {key}")
+            spins[key] = spin
+        return spins
 
     @model_validator(mode="after")
     def _references(self) -> SpinSystem:

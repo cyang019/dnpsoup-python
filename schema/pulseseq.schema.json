@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/cyang019/dnpsoup-python/schema/v1/pulseseq.schema.json",
+  "$id": "https://github.com/cyang019/dnpsoup-python/schema/v2/pulseseq.schema.json",
   "title": "DNPSOUP pulse sequence",
   "description": "Radiation components, sections and their order.",
-  "x-dnpsoup-schema-version": "1.0.0",
+  "x-dnpsoup-schema-version": "2.0.0",
   "$defs": {
     "Channel": {
       "additionalProperties": false,
@@ -235,6 +235,16 @@
     }
   },
   "additionalProperties": false,
+  "anyOf": [
+    {
+      "required": [
+        "sequence"
+      ]
+    },
+    {
+      "maxProperties": 0
+    }
+  ],
   "properties": {
     "name": {
       "description": "Display name; ignored by the engine",
@@ -296,13 +306,9 @@
       "items": {
         "type": "string"
       },
-      "minItems": 1,
       "title": "Sequence",
       "type": "array"
     }
   },
-  "required": [
-    "sequence"
-  ],
   "type": "object"
 }

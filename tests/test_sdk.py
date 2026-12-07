@@ -10,6 +10,7 @@ import pytest
 
 import dnpsoup
 from dnpsoup import (
+    BuildUpSettings,
     Channel,
     DelaySection,
     DnpsoupInput,
@@ -17,6 +18,8 @@ from dnpsoup import (
     EulerScheme,
     FieldProfileSettings,
     Gyrotron,
+    IntensitySettings,
+    Magnet,
     Probe,
     PulseSection,
     PulseSequence,
@@ -56,7 +59,8 @@ def test_builders_produce_valid_canonical_input(tmp_path):
     sim.save(path)
     raw = json.loads(path.read_text())
     assert raw["spinsys"]["spins"]["1"]["type"] == "H"
-    assert raw["settings"]["field range"] == {"begin": 9.38, "end": 9.40, "step": 0.005}
+    sweep = raw["settings"]["task details"]["field range"]
+    assert sweep == {"begin": 9.38, "end": 9.40, "step": 0.005}
     assert raw["spinsys"]["euler"]["beta"] == pytest.approx(30 * deg)
     jsonschema.validate(raw, dnpsoup.json_schema())
     assert DnpsoupInput.load(path).to_dict() == raw
@@ -89,6 +93,13 @@ def test_range_values_match_engine_loop():
     assert len(Range(begin=0, end=1, step=0.25).values()) == 5
     assert len(Range(begin=9.385, end=9.395, step=0.005).values()) == 2  # FP drops the end
     assert len(Range(begin=0, end=1, step=0).values()) == 100
+    assert Range(begin=263e9, end=263e9, step=0).values() == [263e9]
+    assert Range(begin=0, end=3, step=0).scan_values() == [0, 1, 2]
+    assert Range(begin=2**64 - 2, end=2**64 - 1, step=0).scan_values(integer=True) == [
+        2**64 - 2
+    ]
+    with pytest.raises(ValueError, match="too small to advance"):
+        Range(begin=263e9, end=263e9 + 1, step=1e-6).values()
 
 
 def test_partial_files_load():
@@ -138,6 +149,12 @@ def test_parse_buildup_uses_header_columns():
     np.testing.assert_allclose(r["intensity"], [1, 2])
 
 
+def test_empty_scan_has_columns():
+    result = dnpsoup.parse_result("# scan1d:\n")
+    assert result.data.shape == (0, 2)
+    assert result["value"].size == 0
+
+
 # ------------------------------------------------------------------------ runner
 
 
@@ -166,6 +183,23 @@ def test_run_failure_reports_log(tmp_path):
         dnpsoup.run(build_solid_effect(), executable=exe)
 
 
+def test_run_relative_paths_and_stale_result(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    exe = _fake_exec(tmp_path, (
+        "assert json.load(open(sys.argv[1]))['settings']['task'] == 'FieldProfile'\n"
+        "open(sys.argv[2], 'w').write('# Field Profile:\\n9.38,0.1\\n')"
+    ))
+    sim = build_solid_effect()
+    result = dnpsoup.run(sim, executable=exe.name, workdir="runs/first")
+    assert result.workdir == tmp_path / "runs/first"
+    result_file = result.workdir / "simulation.result"
+    previous = result_file.read_text()
+    _fake_exec(tmp_path, "print('no new output')")
+    with pytest.raises(dnpsoup.DnpsoupRunError, match="wrote no result"):
+        dnpsoup.run(sim, executable=exe.name, workdir="runs/first")
+    assert result_file.read_text() == previous
+
+
 def test_missing_executable(monkeypatch):
     monkeypatch.delenv("DNPSOUP_EXEC", raising=False)
     monkeypatch.setenv("PATH", "")
@@ -180,13 +214,53 @@ REAL_EXEC = os.environ.get("DNPSOUP_EXEC") or str(DNPSOUP_SRC / "build/dnpsoup_c
 def test_real_engine_accepts_canonical_output(tmp_path):
     """The engine must run what the SDK writes (canonical form, not the legacy one)."""
     sim = build_solid_effect()
-    sim.settings.field_range = Range(begin=9.385, end=9.395, step=0.005)
+    sim.settings.task_details.field_range = Range(begin=9.385, end=9.395, step=0.005)
     run = dnpsoup.run(sim, executable=REAL_EXEC, workdir=tmp_path, timeout=300)
     assert run.result.task == "FieldProfile"
     expected = sim.settings.sweep_values()
     assert run.result.data.shape == (len(expected), 2)
     np.testing.assert_allclose(run.result["x"], expected)
     assert np.all(np.isfinite(run.result.data))
+
+
+@pytest.mark.skipif(not os.access(REAL_EXEC, os.X_OK), reason="dnpsoup_exec not built")
+def test_real_engine_intensity_without_pulses(tmp_path):
+    sim = build_solid_effect()
+    sim.pulseseq = PulseSequence.from_dict({})
+    sim.settings = IntensitySettings(
+        task="Intensity", acq="H", magnet=Magnet(b0=9.34),
+        gyrotron=Gyrotron(em_frequency=263 * GHz), probe=Probe(),
+    )
+    result = dnpsoup.run(sim, executable=REAL_EXEC, workdir=tmp_path, timeout=30).result
+    assert result.task == "Intensity" and np.isfinite(result.value)
+
+
+@pytest.mark.skipif(not os.access(REAL_EXEC, os.X_OK), reason="dnpsoup_exec not built")
+def test_real_engine_buildup(tmp_path):
+    sim = build_solid_effect()
+    sim.pulseseq.sections["cw"].size = 8
+    sim.settings = BuildUpSettings(
+        task="BuildUp", acq="H", magnet=Magnet(b0=9.34),
+        gyrotron=Gyrotron(em_frequency=263 * GHz), probe=Probe(mas_increment=1 * ns),
+    )
+    result = dnpsoup.run(sim, executable=REAL_EXEC, workdir=tmp_path, timeout=30).result
+    assert len(result["time"]) == 9
+    assert result["time"][-1] == pytest.approx(8 * ns)
+
+
+@pytest.mark.skipif(not os.access(REAL_EXEC, os.X_OK), reason="dnpsoup_exec not built")
+def test_real_engine_scan_matches_preview(tmp_path):
+    sim = build_solid_effect()
+    sim.pulseseq.sections["cw"].size = 8
+    sim.settings = dnpsoup.Scan1dSettings(
+        task="scan1d", acq="H", magnet=Magnet(b0=9.34),
+        gyrotron=Gyrotron(em_frequency=263 * GHz), probe=Probe(), eulers=[Euler()],
+        task_details=dnpsoup.Scan1dDetails(
+            type="GammaB1", name="mw", spin="e", range=Range(begin=0, end=3, step=0),
+        ),
+    )
+    result = dnpsoup.run(sim, executable=REAL_EXEC, workdir=tmp_path, timeout=30).result
+    np.testing.assert_array_equal(result["value"], sim.settings.task_details.sweep_values())
 
 
 # --------------------------------------------------------------------------- cli

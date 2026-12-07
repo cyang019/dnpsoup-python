@@ -39,6 +39,7 @@ class Model(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
+        allow_inf_nan=False,
     )
 
     @model_serializer(mode="wrap")
@@ -52,14 +53,15 @@ class Model(BaseModel):
 
     def to_dict(self) -> dict[str, Any]:
         """Canonical JSON-compatible dict, using the on-disk key names."""
-        return self.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return self.validated().model_dump(mode="json", by_alias=True, exclude_none=True)
 
     def validated(self: _M) -> _M:
         """Re-run every check (builders mutate freely; this is the gate before writing)."""
-        return type(self).model_validate(self.to_dict())
+        data = self.model_dump(mode="python", by_alias=True, exclude_none=True)
+        return type(self).model_validate(data)
 
     def to_json(self, indent: int | None = 2) -> str:
-        return json.dumps(self.validated().to_dict(), indent=indent)
+        return json.dumps(self.to_dict(), indent=indent, allow_nan=False)
 
     def save(self, path: str | PathLike[str]) -> None:
         text = self.to_json()  # validate before touching the file
@@ -129,28 +131,68 @@ class Euler(Model):
 
 
 class Range(Model):
-    """Inclusive ``begin..end`` sweep. In C++ a ``step`` of 0 means 100 evenly spaced points."""
+    """Field-profile or scan range. The task determines how it is sampled."""
 
-    begin: float
-    end: float
-    step: Annotated[float, Field(ge=0)]
+    begin: int | float
+    end: int | float
+    step: Annotated[int, Field(ge=0)] | Annotated[float, Field(ge=0)]
 
     @model_validator(mode="after")
     def _ordered(self) -> Range:
+        if any(abs(value) > sys.float_info.max for value in (self.begin, self.end, self.step)):
+            raise ValueError("range values must fit in a finite double")
         if self.end < self.begin:
             raise ValueError(f"range end ({self.end}) is before begin ({self.begin})")
         return self
 
+    def _field_step(self) -> float:
+        if self.step < sys.float_info.epsilon:
+            return (float(self.end) - float(self.begin)) / 99
+        return float(self.step)
+
+    def _scan_step(self) -> float:
+        if self.step < sys.float_info.epsilon:
+            return self.step + 1.0
+        return float(self.step)
+
+    def _check_progress(self, step: float) -> None:
+        begin, end = float(self.begin), float(self.end)
+        if begin < end:
+            last = math.nextafter(end, begin)
+            if not math.isfinite(step) or begin + step <= begin or last + step <= last:
+                raise ValueError(
+                    "range step is too small to advance or exceeds floating-point limits"
+                )
+
+    def validate_field_step(self) -> None:
+        self._check_progress(self._field_step())
+
+    def validate_scan_step(self) -> None:
+        self._check_progress(self._scan_step())
+
+    def _values(self, step: float, stop: float) -> list[float]:
+        self._check_progress(step)
+        points, value = [], float(self.begin)
+        end = float(self.end)
+        while value < stop:
+            points.append(value)
+            if value >= end:
+                break
+            next_value = value + step
+            if next_value <= value:
+                raise ValueError("range step is too small to advance")
+            value = next_value
+        return points
+
     def values(self) -> list[float]:
-        """The points the C++ engine will visit, mirroring its accumulate-and-compare loop
-        with machine epsilon. Rounding can drop ``end``: 9.385..9.395 step 0.005 gives
-        two points, not three."""
-        eps = sys.float_info.epsilon
-        step = self.step if abs(self.step) >= eps else (self.end - self.begin) / 99
-        if step == 0:
-            return [self.begin]
-        out, v = [], self.begin
-        while v < self.end + eps:
-            out.append(v)
-            v += step
-        return out
+        """Field-profile points. A zero step targets 100 points, subject to rounding."""
+        begin, end = float(self.begin), float(self.end)
+        if begin == end:
+            return [begin]
+        return self._values(self._field_step(), end + sys.float_info.epsilon)
+
+    def scan_values(self, *, integer: bool = False) -> list[float] | list[int]:
+        """Scan points with an exclusive end and a default step of one."""
+        if integer:
+            return list(range(int(self.begin), int(self.end), int(self.step) or 1))
+        return self._values(self._scan_step(), float(self.end))

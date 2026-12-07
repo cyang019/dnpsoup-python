@@ -16,7 +16,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: cyang019/dnpsoup
+          ref: 5d97ae07469ce29f42a036e7ce2c017fdf34256d  # dnpsoup main, PR #4
           path: dnpsoup-src
+          submodules: recursive
+      - name: Build the native simulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libopenblas-dev liblapacke-dev
+          cmake -S dnpsoup-src -B dnpsoup-src/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF
+          cmake --build dnpsoup-src/build --target dnpsoup_exec --parallel 2
+          test -x dnpsoup-src/build/dnpsoup_cli/dnpsoup_exec
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -25,6 +34,7 @@ jobs:
       - run: pytest -q
         env:
           DNPSOUP_SRC: ${{ github.workspace }}/dnpsoup-src
+          DNPSOUP_EXEC: ${{ github.workspace }}/dnpsoup-src/build/dnpsoup_cli/dnpsoup_exec
       - name: Schema files are up to date
         run: |
           dnpsoup schema schema

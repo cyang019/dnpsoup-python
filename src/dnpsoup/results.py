@@ -80,8 +80,11 @@ def parse_result(text: str) -> Result:
         raise ValueError("not a DNPSOUP result: no '# <Task>:' header")
     columns = header_columns or _COLUMNS.get(kind, ())
     data = np.array(rows, dtype=float)
-    if columns == ("intensity",):
-        data = data.reshape(-1)
+    if columns:
+        if len(columns) == 1:
+            data = data.reshape(-1)
+        elif not rows:
+            data = data.reshape(0, len(columns))
     return Result(task=_KIND_TO_TASK.get(kind, kind), columns=columns, data=data)
 
 
