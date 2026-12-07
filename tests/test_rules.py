@@ -176,14 +176,28 @@ def test_field_profile_exactly_one_sweep(base):
     s = base["settings"]
     s.pop("task details")
     s["task"] = "FieldProfile"
+    _check(base, "task details")
+    s["task details"] = {}
     _check(base, "exactly one")
-    s["field range"] = {"begin": 9.3, "end": 9.4, "step": 0.01}
-    s["emrs"] = [263e9]
+    s["task details"] = {"field range": {"begin": 9.3, "end": 9.4, "step": 0.01},
+                         "emrs": [263e9]}
     _check(base, "exactly one")
-    del s["emrs"]
+    del s["task details"]["emrs"]
     DnpsoupInput.model_validate(base)
     del s["Gyrotron"]
     _check(base, "needs Gyrotron")
+
+
+def test_field_profile_v1_sweep_moves_into_task_details(base):
+    s = base["settings"]
+    s.pop("task details")
+    s["task"] = "FieldProfile"
+    s["field range"] = {"begin": 9.3, "end": 9.4, "step": 0.01}
+    out = DnpsoupInput.model_validate(base).to_dict()["settings"]
+    assert "field range" not in out
+    assert out["task details"] == {"field range": {"begin": 9.3, "end": 9.4, "step": 0.01}}
+    s["task details"] = {"emrs": [263e9]}
+    _check(base, "belongs in 'task details'")
 
 
 def test_range_order(base):

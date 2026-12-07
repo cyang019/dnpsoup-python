@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/cyang019/dnpsoup-python/schema/v1/settings.schema.json",
+  "$id": "https://github.com/cyang019/dnpsoup-python/schema/v2/settings.schema.json",
   "title": "DNPSOUP settings",
   "description": "Hardware, powder averaging and task.",
-  "x-dnpsoup-schema-version": "1.0.0",
+  "x-dnpsoup-schema-version": "2.0.0",
   "$defs": {
     "BuildUpDetails": {
       "additionalProperties": false,
@@ -194,9 +194,41 @@
       "title": "EulerScheme",
       "type": "object"
     },
+    "FieldProfileDetails": {
+      "additionalProperties": false,
+      "description": "The sweep of a field profile: the field (``fields``/``field range``) or the\nmicrowave frequency (``emrs``/``emr range``). Exactly one is allowed.",
+      "properties": {
+        "fields": {
+          "description": "Fields in T",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "Fields",
+          "type": "array"
+        },
+        "field range": {
+          "$ref": "#/$defs/Range"
+        },
+        "emrs": {
+          "description": "Frequencies in Hz",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "Emrs",
+          "type": "array"
+        },
+        "emr range": {
+          "$ref": "#/$defs/Range"
+        }
+      },
+      "title": "FieldProfileDetails",
+      "type": "object"
+    },
     "FieldProfileSettings": {
       "additionalProperties": false,
-      "description": "Sweep the field (``fields``/``field range``; needs Gyrotron) or the microwave\nfrequency (``emrs``/``emr range``; needs Magnet). Exactly one sweep is allowed.",
+      "description": "Field profile. The sweep is in ``task details`` (:class:`FieldProfileDetails`);\na field sweep needs ``Gyrotron``, a frequency sweep needs ``Magnet``.\n\nSchema v1 put the sweep at the top level. That form, and the keyword arguments\n``fields=``, ``field_range=``, ``emrs=``, ``emr_range=``, are moved into task details.",
       "properties": {
         "acq": {
           "$ref": "#/$defs/SpinType",
@@ -242,33 +274,15 @@
           "title": "Task",
           "type": "string"
         },
-        "fields": {
-          "items": {
-            "type": "number"
-          },
-          "minItems": 1,
-          "title": "Fields",
-          "type": "array"
-        },
-        "field range": {
-          "$ref": "#/$defs/Range"
-        },
-        "emrs": {
-          "items": {
-            "type": "number"
-          },
-          "minItems": 1,
-          "title": "Emrs",
-          "type": "array"
-        },
-        "emr range": {
-          "$ref": "#/$defs/Range"
+        "task details": {
+          "$ref": "#/$defs/FieldProfileDetails"
         }
       },
       "required": [
         "acq",
         "Probe",
-        "task"
+        "task",
+        "task details"
       ],
       "title": "FieldProfileSettings",
       "type": "object"

@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/cyang019/dnpsoup-python/schema/v1/spinsys.schema.json",
+  "$id": "https://github.com/cyang019/dnpsoup-python/schema/v2/spinsys.schema.json",
   "title": "DNPSOUP spin system",
   "description": "Spins, interactions and relaxation.",
-  "x-dnpsoup-schema-version": "1.0.0",
+  "x-dnpsoup-schema-version": "2.0.0",
   "$defs": {
     "CsaInteraction": {
       "additionalProperties": false,

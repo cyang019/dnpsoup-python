@@ -221,28 +221,32 @@ class PowderBuildUpEnhancementSettings(_Powder):
     task_details: BuildUpDetails = Field(default_factory=BuildUpDetails, alias="task details")
 
 
-class FieldProfileSettings(_Powder):
-    """Sweep the field (``fields``/``field range``; needs Gyrotron) or the microwave
-    frequency (``emrs``/``emr range``; needs Magnet). Exactly one sweep is allowed."""
+class FieldProfileDetails(Model):
+    """The sweep of a field profile: the field (``fields``/``field range``) or the
+    microwave frequency (``emrs``/``emr range``). Exactly one is allowed."""
 
-    task: Literal["FieldProfile"]
-    fields: Annotated[list[float], Field(min_length=1)] | None = None
+    fields: Annotated[list[float], Field(min_length=1, description="Fields in T")] | None = None
     field_range: Range | None = Field(default=None, alias="field range")
-    emrs: Annotated[list[float], Field(min_length=1)] | None = None
+    emrs: Annotated[list[float], Field(min_length=1, description="Frequencies in Hz")] | None = None
     emr_range: Range | None = Field(default=None, alias="emr range")
 
     @model_validator(mode="after")
-    def _one_sweep(self) -> FieldProfileSettings:
-        given = [n for n, v in (("fields", self.fields), ("field range", self.field_range),
-                                ("emrs", self.emrs), ("emr range", self.emr_range))
-                 if v is not None]
-        if len(given) != 1:
+    def _one_sweep(self) -> FieldProfileDetails:
+        if len(self.sweep_kinds()) != 1:
             raise ValueError(
-                "FieldProfile needs exactly one of 'fields', 'field range', 'emrs',"
-                f" 'emr range' (got {given or 'none'})"
+                "FieldProfile task details need exactly one of 'fields', 'field range',"
+                f" 'emrs', 'emr range' (got {self.sweep_kinds() or 'none'})"
             )
-        self._require("gyrotron" if given[0] in ("fields", "field range") else "magnet")
         return self
+
+    def sweep_kinds(self) -> list[str]:
+        return [n for n, v in (("fields", self.fields), ("field range", self.field_range),
+                               ("emrs", self.emrs), ("emr range", self.emr_range))
+                if v is not None]
+
+    @property
+    def sweeps_field(self) -> bool:
+        return self.fields is not None or self.field_range is not None
 
     def sweep_values(self) -> list[float]:
         if self.fields is not None:
@@ -252,6 +256,46 @@ class FieldProfileSettings(_Powder):
         rng = self.field_range or self.emr_range
         assert rng is not None
         return rng.values()
+
+
+# Keys of the sweep, as written in v1 files (top level) and as Python keyword arguments.
+_SWEEP_KEYS = {"fields": "fields", "field range": "field range", "field_range": "field range",
+               "emrs": "emrs", "emr range": "emr range", "emr_range": "emr range"}
+
+
+class FieldProfileSettings(_Powder):
+    """Field profile. The sweep is in ``task details`` (:class:`FieldProfileDetails`);
+    a field sweep needs ``Gyrotron``, a frequency sweep needs ``Magnet``.
+
+    Schema v1 put the sweep at the top level. That form, and the keyword arguments
+    ``fields=``, ``field_range=``, ``emrs=``, ``emr_range=``, are moved into task details.
+    """
+
+    task: Literal["FieldProfile"]
+    task_details: FieldProfileDetails = Field(alias="task details")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sweep_into_details(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        top = {k: v for k, v in data.items() if k in _SWEEP_KEYS}
+        if not top:
+            return data
+        if "task details" in data or "task_details" in data:
+            raise ValueError(
+                f"FieldProfile sweep {sorted(top)} belongs in 'task details', not next to it")
+        data = {k: v for k, v in data.items() if k not in top}
+        data["task details"] = {_SWEEP_KEYS[k]: v for k, v in top.items()}
+        return data
+
+    @model_validator(mode="after")
+    def _hardware_for_sweep(self) -> FieldProfileSettings:
+        self._require("gyrotron" if self.task_details.sweeps_field else "magnet")
+        return self
+
+    def sweep_values(self) -> list[float]:
+        return self.task_details.sweep_values()
 
 
 class Scan1dSettings(_Powder):

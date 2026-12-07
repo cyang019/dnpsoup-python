@@ -24,8 +24,8 @@ from .pulseseq import PulseSequence
 from .settings import Settings
 from .spinsys import SpinSystem
 
-SCHEMA_VERSION = "1.0.0"
-BASE_ID = "https://github.com/cyang019/dnpsoup-python/schema/v1"
+SCHEMA_VERSION = "2.0.0"
+BASE_ID = f"https://github.com/cyang019/dnpsoup-python/schema/v{SCHEMA_VERSION.split('.')[0]}"
 
 
 class _CanonicalSchema(GenerateJsonSchema):

@@ -48,7 +48,7 @@ settings = ds.FieldProfileSettings(
     task="FieldProfile", acq="H",
     gyrotron=ds.Gyrotron(em_frequency=263 * GHz), probe=ds.Probe(temperature=100),
     euler_scheme=ds.EulerScheme(zcw=2),
-    field_range=ds.Range(begin=9.36, end=9.42, step=0.002),
+    task_details=ds.FieldProfileDetails(field_range=ds.Range(begin=9.36, end=9.42, step=0.002)),
 )
 
 sim = ds.DnpsoupInput(spinsys=ss, pulseseq=seq, settings=settings)
