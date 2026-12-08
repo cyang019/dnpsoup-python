@@ -1,7 +1,8 @@
 # dnpsoup-python
 
 Python SDK for [DNPSOUP](https://github.com/cyang019/dnpsoup), the dynamic nuclear
-polarization simulator. It provides:
+polarization (DNP) simulator. Use it to build, check and run DNPSOUP inputs from Python
+or Jupyter and read their results. It provides:
 
 - **Typed, validated models** for the simulator input: spin system, pulse sequence and
   settings. Mistakes are caught before a simulation runs: a hyperfine coupling to a
@@ -9,25 +10,35 @@ polarization simulator. It provides:
   misspelled key.
 - **The JSON Schema** in [`schema/`](https://github.com/cyang019/dnpsoup-python/tree/main/schema), shared with the C++ engine and the GUI,
   plus the list of rules JSON Schema can't express.
-- **A runner** for `dnpsoup_exec` and a reader for its `.result` files.
+- **A runner** for the DNPSOUP engine, `dnpsoup_exec`, and a reader for its `.result` files.
+
+To edit inputs in a form instead, use the desktop app
+[dnpsoup-gui](https://github.com/cyang019/dnpsoup-gui); it reads and writes the same files.
 
 ## Install
+
+With Python 3.10 or newer:
 
 ```bash
 pip install dnpsoup
 ```
 
-The wheels for macOS 12+ (Apple silicon and Intel), Linux x86_64 (glibc 2.28+, e.g.
-Ubuntu 20.04, RHEL 8) and 64-bit Windows 10+ include the DNPSOUP engine, so simulations
-run right away. On other platforms the SDK installs without it: build [dnpsoup](https://github.com/cyang019/dnpsoup)
-and set `DNPSOUP_EXEC`, or put `dnpsoup_exec` on `PATH`. `DNPSOUP_EXEC` also overrides
-the bundled engine:
+On macOS 12+ (Apple silicon and Intel), Linux x86_64 (glibc 2.28+, e.g. Ubuntu 20.04,
+RHEL 8) and 64-bit Windows 10+, the package includes the DNPSOUP engine, so simulations
+run right away. Elsewhere it installs without the engine: download or build it from
+[dnpsoup](https://github.com/cyang019/dnpsoup), then put `dnpsoup_exec` on `PATH` or set
+`DNPSOUP_EXEC` to its path. `DNPSOUP_EXEC` also takes priority over the included engine,
+for example to use your own build:
 
 ```bash
-export DNPSOUP_EXEC=/path/to/dnpsoup/build/dnpsoup_cli/dnpsoup_exec
+export DNPSOUP_EXEC=/path/to/dnpsoup/build/dnpsoup_cli/dnpsoup_exec      # macOS, Linux
 ```
 
-For development: `pip install -e ".[dev]"`.
+```powershell
+$env:DNPSOUP_EXEC = "C:\path\to\dnpsoup_exec.exe"                       # Windows
+```
+
+`python -c "import dnpsoup as ds; print(ds.find_executable())"` shows which engine is used.
 
 ## Notebooks
 
@@ -38,7 +49,11 @@ For development: `pip install -e ".[dev]"`.
 - [02_reproduce_bdpa_overhauser](https://github.com/cyang019/dnpsoup-python/blob/main/notebooks/02_reproduce_bdpa_overhauser.ipynb): load a
   published dnpsoup example, rerun it and compare with its published result.
 
-To run them: `pip install "dnpsoup[notebooks]" jupyterlab`, then open them in Jupyter.
+To run them, install the extras they use, then open them in Jupyter:
+
+```bash
+pip install "dnpsoup[notebooks]" jupyterlab
+```
 
 ## Quick start
 
@@ -89,12 +104,17 @@ objects in any order. Validation runs on `load`, when building `DnpsoupInput`, a
 
 ## Command line
 
+The package also installs a `dnpsoup` command:
+
 ```bash
-dnpsoup validate inputs/*.json --lint   # check files; non-zero exit on failure
-dnpsoup normalize old.json -o new.json  # rewrite so it passes the schema (spellings kept)
-dnpsoup schema schema/                  # regenerate the JSON Schema files
-dnpsoup run input.json                  # validate, run dnpsoup_exec, report result path
+dnpsoup validate inputs/*.json --lint   # check files; exits non-zero if any has a problem
+dnpsoup run input.json                  # check, run the engine, print where the result is
+dnpsoup normalize old.json -o new.json  # rewrite an older file so it passes the schema
 ```
+
+`normalize` is for files written before the schema existed, for example by an older GUI.
+It keeps their spellings (such as `H1` for a proton) and drops what the schema no
+longer allows. `dnpsoup <command> --help` lists the options.
 
 ## Development
 
@@ -105,23 +125,38 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 ```
 
 The tests load the examples in a sibling `../dnpsoup` checkout or `$DNPSOUP_SRC`.
-Set `DNPSOUP_EXEC` to test with a particular simulator binary. CI builds a pinned
-simulator revision and runs SDK-generated Intensity, BuildUp, FieldProfile, and
-scan1d inputs through it. After changing a model, run `dnpsoup schema schema/`
-and commit the regenerated files.
+Set `DNPSOUP_EXEC` to test with a particular engine build. CI builds a pinned engine
+revision and runs SDK-generated Intensity, BuildUp, FieldProfile and scan1d inputs
+through it.
+
+The SDK's models are the source of the JSON Schema. After changing a model, regenerate
+the schema and commit it; then copy `schema/` to dnpsoup and dnpsoup-gui, which check
+that their copies match:
+
+```bash
+dnpsoup schema schema/
+```
+
+### Releasing
+
+1. Set `version` in `pyproject.toml` and `__version__` in `src/dnpsoup/__init__.py`.
+2. To include a newer engine, update `[tool.dnpsoup.engine]` in `pyproject.toml`: the
+   dnpsoup release version, and the checksums that `python scripts/fetch_engine.py --sums`
+   prints.
+3. Merge to `main`, then tag:
+
+   ```bash
+   git fetch origin
+   git tag -a v<version> -m "dnpsoup <version>" origin/main
+   git push origin v<version>
+   ```
+
+The `release` workflow builds the sdist, a pure-Python wheel and a wheel with the engine
+for each platform. It tests each wheel on its platform, then publishes them all to PyPI
+with Trusted Publishing (environment `pypi`). Running the workflow by hand publishes to
+TestPyPI (environment `testpypi`) instead. If a test job is cancelled for lack of a
+macOS runner, use **Re-run failed jobs**.
 
 ## License
 
 BSD-3-Clause
-
-## Releasing
-
-1. Set `version` in `pyproject.toml` and `__version__` in `src/dnpsoup/__init__.py`.
-2. To bundle a newer engine, update `[tool.dnpsoup.engine]` in `pyproject.toml`: the dnpsoup
-   release version, and the checksums from `python scripts/fetch_engine.py --sums`.
-3. Merge to `main`, then tag: `git tag v<version> && git push origin v<version>`.
-
-The `release` workflow builds the sdist, a pure-Python wheel and a wheel per platform with
-the engine, tests each wheel on its platform and publishes them to PyPI with Trusted
-Publishing (environment `pypi`). Running the workflow by hand publishes to TestPyPI
-(environment `testpypi`) instead.
