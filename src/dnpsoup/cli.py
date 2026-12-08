@@ -1,4 +1,4 @@
-"""``dnpsoup`` command line: validate, normalize, export the schema, run."""
+"""``dnpsoup`` command line: validate, normalize, export the schema, examples, run."""
 
 from __future__ import annotations
 
@@ -75,6 +75,27 @@ def _run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _examples(args: argparse.Namespace) -> int:
+    from .examples import EXAMPLES, get_example
+
+    if args.name is None:
+        width = max(map(len, EXAMPLES))
+        for example in EXAMPLES.values():
+            print(f"{example.name:<{width}}  {example.title}: {example.description}")
+        return 0
+    try:
+        example = get_example(args.name)
+    except KeyError as err:
+        print(err.args[0], file=sys.stderr)
+        return 1
+    text = example.text()
+    if args.output in (None, "-"):
+        print(text, end="" if text.endswith("\n") else "\n")
+    else:
+        Path(args.output).write_text(text, encoding="utf-8")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="dnpsoup", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -96,6 +117,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("schema", help="write the JSON Schema files")
     p.add_argument("directory", nargs="?", default="schema")
     p.set_defaults(func=_schema)
+
+    p = sub.add_parser("examples", help="list the bundled examples, or write one out")
+    p.add_argument("name", nargs="?", help="example to write (default: list them)")
+    p.add_argument("-o", "--output", help="output file (default: stdout)")
+    p.set_defaults(func=_examples)
 
     p = sub.add_parser("run", help="validate and run dnpsoup_exec")
     p.add_argument("input")

@@ -40,6 +40,34 @@ $env:DNPSOUP_EXEC = "C:\path\to\dnpsoup_exec.exe"                       # Window
 
 `python -c "import dnpsoup as ds; print(ds.find_executable())"` shows which engine is used.
 
+## Examples
+
+The package includes one example input for each DNP mechanism, taken unchanged from
+DNPSOUP's [published examples](https://github.com/cyang019/dnpsoup/tree/main/examples)
+(the same ones as the GUI's **Examples** menu):
+
+| Name | Mechanism | Task |
+| --- | --- | --- |
+| `solid_effect` | Solid effect: BDPA and one ¹H, 263 GHz, static | field profile |
+| `overhauser_effect` | Overhauser effect: BDPA and one ¹H, 263 GHz, static | field profile |
+| `cross_effect` | Cross effect: TEKPol electron pair and one ¹H, 263 GHz, 8 kHz MAS | field profile |
+| `novel` | NOVEL: electron, two ¹H and bulk ¹H, X-band | scan of γB₁ |
+| `off_resonance_novel` | Off-resonance NOVEL: electron and one ¹H, X-band | powder intensity |
+| `integrated_solid_effect` | Integrated solid effect: chirped pulses, 94 GHz | microwave frequency profile |
+| `top_dnp` | TOP-DNP: electron and two ¹H, X-band pulse train | microwave frequency profile |
+
+```python
+import dnpsoup as ds
+
+ds.examples()                          # the names above
+sim = ds.load_example("cross_effect")  # a DnpsoupInput, ready to change or run
+sim.settings.probe.mas_frequency = 10e3
+run = ds.run(sim)
+```
+
+From the command line, `dnpsoup examples` lists them and
+`dnpsoup examples top_dnp -o top.json` writes one to a file.
+
 ## Notebooks
 
 [`notebooks/`](https://github.com/cyang019/dnpsoup-python/tree/main/notebooks) has worked examples, stored with their output:
@@ -118,6 +146,7 @@ The package also installs a `dnpsoup` command:
 dnpsoup validate inputs/*.json --lint   # check files; exits non-zero if any has a problem
 dnpsoup run input.json                  # check, run the engine (--quiet hides its output)
 dnpsoup normalize old.json -o new.json  # rewrite an older file so it passes the schema
+dnpsoup examples                        # list the bundled examples; add a name to write one
 ```
 
 `normalize` is for files written before the schema existed, for example by an older GUI.

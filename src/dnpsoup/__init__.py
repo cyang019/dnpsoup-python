@@ -1,6 +1,7 @@
 """Typed models, JSON Schema and runner for DNPSOUP simulation inputs."""
 
 from ._base import Euler, Range, SpinType
+from .examples import Example, examples, get_example, load_example
 from .input import DnpsoupInput
 from .pulseseq import (
     Channel,
