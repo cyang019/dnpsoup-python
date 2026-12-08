@@ -39,7 +39,7 @@ from .settings import (
 )
 from .spinsys import Spin, SpinSystem
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 load = DnpsoupInput.load
 
