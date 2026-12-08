@@ -67,7 +67,7 @@ def _run(args: argparse.Namespace) -> int:
 
     sim = DnpsoupInput.load(args.input)
     try:
-        r = run(sim, executable=args.executable, workdir=args.workdir)
+        r = run(sim, executable=args.executable, workdir=args.workdir, quiet=args.quiet)
     except DnpsoupRunError as err:
         print(err, file=sys.stderr)
         return 1
@@ -101,6 +101,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("input")
     p.add_argument("--executable", help="path to dnpsoup_exec (default: $DNPSOUP_EXEC or PATH)")
     p.add_argument("--workdir", help="folder for input, log and result (default: temp)")
+    p.add_argument("-q", "--quiet", action="store_true",
+                   help="don't print the engine's output while it runs (it is kept in the log)")
     p.set_defaults(func=_run)
 
     args = parser.parse_args(argv)

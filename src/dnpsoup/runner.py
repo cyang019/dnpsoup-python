@@ -6,7 +6,8 @@ import os
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterable, Sequence
+import threading
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -67,6 +68,17 @@ class Run:
     workdir: Path
 
 
+_print_lock = threading.Lock()
+
+
+def _printer(prefix: str = "") -> Callable[[str], None]:
+    """Print engine output lines as they arrive, whole lines at a time."""
+    def echo(line: str) -> None:
+        with _print_lock:
+            print(prefix + line.rstrip("\r\n"), flush=True)
+    return echo
+
+
 def run(
     sim: DnpsoupInput,
     *,
@@ -74,12 +86,27 @@ def run(
     workdir: str | os.PathLike[str] | None = None,
     timeout: float | None = None,
     threads_per_run: int | None = 1,
+    quiet: bool = False,
 ) -> Run:
     """Run a validated input in ``workdir`` (a new temp folder by default).
 
-    Publish ``simulation.result`` after a successful run. Each folder supports one
-    active run, and ``timeout`` raises :class:`subprocess.TimeoutExpired`.
+    The engine's output, including its progress lines, prints as it runs unless
+    ``quiet``; either way it is kept in ``Run.log`` and ``dnpsoup.log``. Publish
+    ``simulation.result`` after a successful run. Each folder supports one active
+    run, and ``timeout`` raises :class:`subprocess.TimeoutExpired`.
     """
+    return _run(sim, executable, workdir, timeout, threads_per_run,
+                None if quiet else _printer())
+
+
+def _run(
+    sim: DnpsoupInput,
+    executable: str | os.PathLike[str] | None,
+    workdir: str | os.PathLike[str] | None,
+    timeout: float | None,
+    threads_per_run: int | None,
+    echo: Callable[[str], None] | None,
+) -> Run:
     exe = find_executable(executable)
     folder = (Path(workdir).expanduser().resolve() if workdir is not None
               else Path(tempfile.mkdtemp(prefix="dnpsoup-")))
@@ -96,13 +123,59 @@ def run(
     except FileExistsError as err:
         raise DnpsoupRunError("run folder is already in use", "", folder) from err
     try:
-        return _run_in_folder(sim.validated(), exe, folder, env, timeout)
+        return _run_in_folder(sim.validated(), exe, folder, env, timeout, echo)
     finally:
         lock.rmdir()
 
 
+def _execute(
+    args: list[str], folder: Path, env: dict[str, str], timeout: float | None,
+    echo: Callable[[str], None] | None,
+) -> tuple[int, str]:
+    """Run the engine, passing each output line to ``echo`` as it arrives.
+
+    Lines are read in the calling thread, so Jupyter shows them in the running cell.
+    Returns the exit code and the whole output (stdout and stderr, in order).
+    """
+    proc = subprocess.Popen(
+        args, cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        encoding="utf-8", errors="replace", bufsize=1,
+    )
+    timed_out = threading.Event()
+
+    def stop() -> None:
+        timed_out.set()
+        proc.kill()
+
+    timer = threading.Timer(timeout, stop) if timeout is not None else None
+    if timer:
+        timer.daemon = True
+        timer.start()
+    lines: list[str] = []
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            lines.append(line)
+            if echo:
+                echo(line)
+        returncode = proc.wait()
+    except BaseException:
+        proc.kill()  # e.g. KeyboardInterrupt: don't leave the engine running
+        proc.wait()
+        raise
+    finally:
+        if timer:
+            timer.cancel()
+        proc.stdout.close()
+    log = "".join(lines)
+    if timed_out.is_set():
+        raise subprocess.TimeoutExpired(args, timeout, output=log)
+    return returncode, log
+
+
 def _run_in_folder(
     sim: DnpsoupInput, exe: Path, folder: Path, env: dict[str, str], timeout: float | None,
+    echo: Callable[[str], None] | None,
 ) -> Run:
     input_path = folder / "input.json"
     log_path = folder / "dnpsoup.log"
@@ -110,19 +183,14 @@ def _run_in_folder(
     with tempfile.TemporaryDirectory(prefix=".result-", dir=folder) as output:
         result_path = Path(output) / "simulation.result"
         try:
-            proc = subprocess.run(
-                [str(exe), str(input_path), str(result_path)],
-                cwd=folder, env=env, capture_output=True, timeout=timeout,
-                encoding="utf-8", errors="replace",
-            )
+            returncode, log = _execute(
+                [str(exe), str(input_path), str(result_path)], folder, env, timeout, echo)
         except subprocess.TimeoutExpired as err:
-            log = ((err.stdout or b"") + (err.stderr or b"")).decode(errors="replace")
-            log_path.write_text(log, encoding="utf-8")
+            log_path.write_text(err.output or "", encoding="utf-8")
             raise
-        log = proc.stdout + proc.stderr
         log_path.write_text(log, encoding="utf-8")
-        if proc.returncode != 0:
-            raise DnpsoupRunError(f"{exe.name} exited with code {proc.returncode}", log, folder)
+        if returncode != 0:
+            raise DnpsoupRunError(f"{exe.name} exited with code {returncode}", log, folder)
         if not result_path.is_file() or result_path.stat().st_size == 0:
             raise DnpsoupRunError(f"{exe.name} wrote no result", log, folder)
         try:
@@ -139,11 +207,16 @@ def run_many(
     *,
     max_workers: int | None = None,
     workdir: str | os.PathLike[str] | None = None,
-    **kwargs,
+    executable: str | os.PathLike[str] | None = None,
+    timeout: float | None = None,
+    threads_per_run: int | None = 1,
+    quiet: bool = False,
 ) -> Sequence[Run]:
     """Run several inputs in parallel processes; results keep the input order.
 
-    With ``workdir`` each run gets its own numbered subfolder.
+    With ``workdir`` each run gets its own numbered subfolder. Unless ``quiet``, the
+    engines' output prints as they run, each line tagged with its run number
+    (``[run 3] ...``, counting from 0 like the results).
     """
     sims = list(sims)
     root = Path(workdir) if workdir else None
@@ -151,7 +224,8 @@ def run_many(
     def one(i_sim: tuple[int, DnpsoupInput]) -> Run:
         i, sim = i_sim
         wd = root / f"run-{i:04d}" if root else None
-        return run(sim, workdir=wd, **kwargs)
+        echo = None if quiet else _printer(f"[run {i}] ")
+        return _run(sim, executable, wd, timeout, threads_per_run, echo)
 
     with ThreadPoolExecutor(max_workers=max_workers or os.cpu_count()) as pool:
         return list(pool.map(one, enumerate(sims)))

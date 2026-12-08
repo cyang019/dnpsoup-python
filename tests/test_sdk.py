@@ -1,6 +1,7 @@
 import json
 import os
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -184,6 +185,45 @@ def test_run_with_fake_engine(tmp_path):
     run = dnpsoup.run(build_solid_effect(), executable=exe, workdir=tmp_path / "w")
     assert run.result.task == "FieldProfile" and run.result.data.shape == (2, 2)
     assert (tmp_path / "w" / "input.json").exists() and "done" in run.log
+
+
+def test_run_prints_engine_output_live(tmp_path, capsys):
+    exe = _fake_exec(tmp_path, (
+        "print('[FieldProfile] 2 crystallite calculation(s)', flush=True)\n"
+        "print('50.0% | elapsed 0:00:01', flush=True)\n"
+        "open(sys.argv[2], 'w').write('# Field Profile:\\n9.38,0.1\\n')"
+    ))
+    run = dnpsoup.run(build_solid_effect(), executable=exe)
+    out = capsys.readouterr().out
+    assert "[FieldProfile] 2 crystallite calculation(s)\n50.0% | elapsed 0:00:01\n" in out
+    assert "50.0%" in run.log and "50.0%" in (run.workdir / "dnpsoup.log").read_text()
+
+    run = dnpsoup.run(build_solid_effect(), executable=exe, quiet=True)
+    assert capsys.readouterr().out == ""
+    assert "50.0%" in run.log
+
+
+def test_run_many_tags_each_line_with_its_run(tmp_path, capsys):
+    exe = _fake_exec(tmp_path, (
+        "print('status', flush=True)\n"
+        "open(sys.argv[2], 'w').write('# Field Profile:\\n9.38,0.1\\n')"
+    ))
+    runs = dnpsoup.run_many([build_solid_effect()] * 3, executable=exe, max_workers=3)
+    assert len(runs) == 3
+    lines = capsys.readouterr().out.splitlines()
+    assert sorted(lines) == ["[run 0] status", "[run 1] status", "[run 2] status"]
+
+    dnpsoup.run_many([build_solid_effect()] * 2, executable=exe, quiet=True)
+    assert capsys.readouterr().out == ""
+
+
+def test_run_timeout_stops_the_engine_and_keeps_its_output(tmp_path):
+    exe = _fake_exec(tmp_path, "import time\nprint('started', flush=True)\ntime.sleep(20)")
+    with pytest.raises(subprocess.TimeoutExpired) as err:
+        dnpsoup.run(build_solid_effect(), executable=exe, workdir=tmp_path / "w",
+                    timeout=2, quiet=True)
+    assert "started" in err.value.output
+    assert "started" in (tmp_path / "w" / "dnpsoup.log").read_text()
 
 
 def test_run_failure_reports_log(tmp_path):
