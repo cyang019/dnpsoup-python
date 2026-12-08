@@ -90,6 +90,14 @@ run = ds.run(sim)              # or ds.run_many([...]) for sweeps
 field, intensity = run.result["x"], run.result["intensity"]
 ```
 
+While it runs, the engine's output prints as it arrives, in a terminal or a Jupyter
+cell: which task and how many points, then a status line with the percentage done,
+elapsed time and estimated time left. Field profiles also print each finished point.
+`ds.run_many` tags each line with its run number (`[run 3] ...`). Pass `quiet=True` to
+either for a silent run; the output is kept in `run.log` and in `dnpsoup.log` in the run
+folder either way. Set `DNPSOUP_PROGRESS_INTERVAL` (seconds, default 10) to change
+how often the status line prints.
+
 Existing files load the same way, including ones from the GUI:
 
 ```python
@@ -108,7 +116,7 @@ The package also installs a `dnpsoup` command:
 
 ```bash
 dnpsoup validate inputs/*.json --lint   # check files; exits non-zero if any has a problem
-dnpsoup run input.json                  # check, run the engine, print where the result is
+dnpsoup run input.json                  # check, run the engine (--quiet hides its output)
 dnpsoup normalize old.json -o new.json  # rewrite an older file so it passes the schema
 ```
 
