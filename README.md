@@ -42,9 +42,11 @@ $env:DNPSOUP_EXEC = "C:\path\to\dnpsoup_exec.exe"                       # Window
 
 ## Examples
 
-The package includes one example input for each DNP mechanism, taken unchanged from
-DNPSOUP's [published examples](https://github.com/cyang019/dnpsoup/tree/main/examples)
-(the same ones as the GUI's **Examples** menu):
+The package includes one example input for each DNP mechanism, from DNPSOUP's
+[published examples](https://github.com/cyang019/dnpsoup/tree/main/examples) (the same
+ones as the GUI's **Examples** menu). They use the current layout: a field profile's
+sweep is in `task details`, so `sim.settings.task_details.field_range` (or `emr_range`)
+is where to change it.
 
 | Name | Mechanism | Task |
 | --- | --- | --- |
