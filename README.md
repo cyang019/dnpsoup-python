@@ -42,21 +42,23 @@ To run them: `pip install "dnpsoup[notebooks]" jupyterlab`, then open them in Ju
 
 ## Quick start
 
+The electron g-tensor comes from DNPSOUP’s [BDPA solid-effect field-profile input](https://github.com/cyang019/dnpsoup/blob/main/examples/01_solid_effect_and_overhauser_effect/inputs/BDPA_400MHz_263GHz_fp.json).
+
 ```python
 import dnpsoup as ds
 from dnpsoup.units import GHz, MHz, ns
 
-# Spin system: one electron, one proton 4 Å away
+# Spin system: one electron with an anisotropic g-tensor and a proton 4 Å away
 ss = ds.SpinSystem()
 e = ss.add_spin("e", (0, 0, 0), t1=1e-3, t2=1e-6)
 h = ss.add_spin("H", (0, 0, 4.0), t1=1.0, t2=1e-3)
-ss.add_shielding(e, g=(2.0023, 2.0023, 2.0023)).add_csa(h, ppm=(0, 0, 0))
+ss.add_shielding(e, g=(2.00263, 2.00259, 2.00234)).add_csa(h, ppm=(0, 0, 0))
 ss.add_hyperfine(e, h).irradiate("e")
 
-# Continuous-wave microwave irradiation
+# Continuous-wave microwave irradiation for 100 µs
 seq = ds.PulseSequence.new(increment=1 * ns)
 seq.add_component("mw", e=ds.Channel(frequency=0.85 * MHz, phase=0))
-seq.add_section("cw", ds.PulseSection(type="Pulse", size=1000, names=["mw"]))
+seq.add_section("cw", ds.PulseSection(type="Pulse", size=100_000, names=["mw"]))
 seq.set_sequence("cw")
 
 # Field profile, powder-averaged
@@ -64,7 +66,7 @@ settings = ds.FieldProfileSettings(
     task="FieldProfile", acq="H",
     gyrotron=ds.Gyrotron(em_frequency=263 * GHz), probe=ds.Probe(temperature=100),
     euler_scheme=ds.EulerScheme(zcw=2),
-    task_details=ds.FieldProfileDetails(field_range=ds.Range(begin=9.36, end=9.42, step=0.002)),
+    task_details=ds.FieldProfileDetails(field_range=ds.Range(begin=9.36, end=9.41, step=0.0005)),
 )
 
 sim = ds.DnpsoupInput(spinsys=ss, pulseseq=seq, settings=settings)
