@@ -39,12 +39,31 @@ def test_unknown_example_names_the_choices():
         ds.load_example("nope")
 
 
+_SWEEPS = ("fields", "field range", "emrs", "emr range")
+
+
+@pytest.mark.parametrize("name", list(TASKS))
+def test_example_uses_the_current_layout(name):
+    """A FieldProfile's sweep is in ``task details`` (schema v2), not at the top level."""
+    settings = json.loads(EXAMPLES[name].text())["settings"]
+    assert not [k for k in _SWEEPS if k in settings]
+    if settings["task"] == "FieldProfile":
+        assert len([k for k in _SWEEPS if k in settings["task details"]]) == 1
+
+
 @pytest.mark.parametrize("name", list(TASKS))
 def test_example_matches_its_source(name):
+    """Each copy is its dnpsoup source, with only a FieldProfile sweep moved into
+    ``task details``."""
     source = DNPSOUP_SRC / "examples" / EXAMPLES[name].source
     if not source.is_file():
         pytest.skip(f"no dnpsoup checkout at {DNPSOUP_SRC}")
-    assert EXAMPLES[name].text() == source.read_text(encoding="utf-8")
+    expected = json.loads(source.read_text(encoding="utf-8"))
+    settings = expected["settings"]
+    moved = {k: settings.pop(k) for k in _SWEEPS if k in settings}
+    if moved:
+        settings["task details"] = moved
+    assert json.loads(EXAMPLES[name].text()) == expected
 
 
 def test_cli_lists_and_writes_examples(tmp_path, capsys):

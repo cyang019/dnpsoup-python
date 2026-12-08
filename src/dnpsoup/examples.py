@@ -1,7 +1,8 @@
 """Example inputs that ship with the package: one per DNP mechanism.
 
-Each file is an unchanged copy of an input in DNPSOUP's published examples
-(https://github.com/cyang019/dnpsoup/tree/main/examples); ``source`` is its path there.
+Each file is a copy of an input in DNPSOUP's published examples
+(https://github.com/cyang019/dnpsoup/tree/main/examples), where ``source`` is its path,
+with a FieldProfile's sweep moved into ``task details`` (the schema v2 layout).
 """
 
 from __future__ import annotations
