@@ -30,6 +30,7 @@ notebooks = [
 ]
 dev = [
   "pytest>=8",
+  "pytest-cov>=5",
   "jsonschema>=4.21",
   "ruff>=0.6",
   "dnpsoup[notebooks]",
@@ -67,6 +68,13 @@ windows-x86_64 = "b51cae06fec432b968bf4f3064dd29e42b0de02e72eb2599233989145511f3
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["dnpsoup"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
 
 [tool.ruff]
 line-length = 100
