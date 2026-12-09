@@ -12,8 +12,8 @@ jobs:
       matrix:
         python-version: ["3.10", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: cyang019/dnpsoup
           ref: 3c102fd7037f9c03651bd5dd8452ac11d7fb2be8  # dnpsoup v0.2.2, schema 2.1.1
@@ -26,7 +26,7 @@ jobs:
           cmake -S dnpsoup-src -B dnpsoup-src/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF
           cmake --build dnpsoup-src/build --target dnpsoup_exec --parallel 2
           test -x dnpsoup-src/build/dnpsoup_cli/dnpsoup_exec
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
