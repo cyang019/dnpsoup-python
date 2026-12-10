@@ -193,11 +193,23 @@ class Range(Model):
         return points
 
     def values(self) -> list[float]:
-        """Field-profile points. A zero step targets 100 points, subject to rounding."""
+        """Field-profile points, as the engine samples them: ``begin + i * step``
+        up to and including an ``end`` on the step grid. A zero step gives 100
+        points."""
         begin, end = float(self.begin), float(self.end)
         if begin == end:
             return [begin]
-        return self._values(self._field_step(), end + sys.float_info.epsilon)
+        step = self._field_step()
+        self._check_progress(step)
+        tolerance = 1.0e-9  # of a step
+        last = math.floor((end - begin) / step + tolerance)
+        points = []
+        for i in range(last + 1):
+            value = begin + i * step
+            if value > end or (i == last and abs(end - value) <= tolerance * step):
+                value = end
+            points.append(value)
+        return points
 
     def scan_values(self, *, integer: bool = False) -> list[float] | list[int]:
         """Scan points with an exclusive end and a default step of one."""
