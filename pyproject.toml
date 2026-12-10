@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dnpsoup"
-version = "0.5.0"
+version = "0.5.1"
 description = "Typed models, JSON Schema and runner for DNPSOUP simulation inputs"
 readme = "README.md"
 license = "BSD-3-Clause"
