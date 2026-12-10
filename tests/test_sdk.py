@@ -91,7 +91,11 @@ def test_pulse_sequence_duration_and_nesting():
 
 def test_range_values_match_engine_loop():
     assert len(Range(begin=0, end=1, step=0.25).values()) == 5
-    assert len(Range(begin=9.385, end=9.395, step=0.005).values()) == 2  # FP drops the end
+    # An end on the step grid is kept, however the steps round.
+    assert Range(begin=9.385, end=9.395, step=0.005).values() == [9.385, 9.39, 9.395]
+    assert len(Range(begin=9.74e9, end=9.8e9, step=5e5).values()) == 121
+    assert Range(begin=9.74e9, end=9.8e9, step=5e5).values()[-1] == 9.8e9
+    assert Range(begin=9.37, end=9.421, step=0.00125).values()[-1] == pytest.approx(9.42)
     assert len(Range(begin=0, end=1, step=0).values()) == 100
     assert Range(begin=263e9, end=263e9, step=0).values() == [263e9]
     assert Range(begin=0, end=3, step=0).scan_values() == [0, 1, 2]
