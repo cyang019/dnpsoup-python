@@ -15,6 +15,10 @@ or Jupyter and read their results. It provides:
 To edit inputs in a form instead, use the desktop app
 [dnpsoup-gui](https://github.com/cyang019/dnpsoup-gui); it reads and writes the same files.
 
+DNPSOUP site: [cyang019.github.io/dnpsoup](https://cyang019.github.io/dnpsoup/) ·
+PyPI: [pypi.org/project/dnpsoup](https://pypi.org/project/dnpsoup/) ·
+DOI: [10.1016/j.jmr.2021.107107](https://doi.org/10.1016/j.jmr.2021.107107)
+
 ## Install
 
 With Python 3.10 or newer:
